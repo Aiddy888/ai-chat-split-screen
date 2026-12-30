@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.4
+// AI多視窗對話分屏器 v0.7.5
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -402,7 +402,7 @@ internal sealed class MainForm : Form
         _rail.Controls.Add(addCard);
         var footer = new Label
         {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.4 · MIT License",
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.5 · MIT License",
             ForeColor = Color.FromArgb(140, 132, 155),
             Font = new Font("Microsoft JhengHei UI", 8.5f),
             TextAlign = ContentAlignment.MiddleCenter,
@@ -598,21 +598,54 @@ internal sealed class MainForm : Form
 
     private void ShowCopyright()
     {
-        MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.4\n\n" +
-            "© 2026 黑色曼陀羅＆星の喵\n\n" +
-            "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
-            "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
-            "本程式不隸屬於任何 AI 公司；各服務名稱與商標圖像之權利屬其各自公司，\n" +
-            "圖示僅供識別該服務之用。\n\n" +
-            "GitHub：https://github.com/Aiddy888/ai-chat-split-screen",
-            "關於", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var form = new Form
+        {
+            Text = "關於",
+            Width = 520,
+            Height = 330,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            Font = new Font("Microsoft JhengHei UI", 10f),
+        };
+        var label = new Label
+        {
+            Text = "AI多視窗對話分屏器 v0.7.5\n\n" +
+                   "© 2026 黑色曼陀羅＆星の喵\n\n" +
+                   "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
+                   "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
+                   "本程式不隸屬於任何 AI 公司；各服務名稱與商標圖像之權利屬其各自公司，\n" +
+                   "圖示僅供識別該服務之用。",
+            Left = 20, Top = 16, Width = 470, Height = 170,
+        };
+        var link = new LinkLabel
+        {
+            Text = "GitHub 發布頁面：github.com/Aiddy888/ai-chat-split-screen",
+            Left = 20, Top = 196, Width = 470, Height = 24,
+        };
+        link.LinkClicked += (_, _) =>
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://github.com/Aiddy888/ai-chat-split-screen") { UseShellExecute = true });
+            }
+            catch { }
+        };
+        var ok = new Button { Text = "確定", Left = 400, Top = 238, Width = 90, Height = 32,
+            DialogResult = DialogResult.OK };
+        form.Controls.Add(label);
+        form.Controls.Add(link);
+        form.Controls.Add(ok);
+        form.AcceptButton = ok;
+        form.ShowDialog(this);
     }
 
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.4\n\n" +
+            "AI多視窗對話分屏器 v0.7.5\n\n" +
             "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
             $"設定檔：{_settingsPath}\n" +
             $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
