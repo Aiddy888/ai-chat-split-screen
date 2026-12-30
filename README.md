@@ -8,6 +8,8 @@
 
 GitHub：https://github.com/Aiddy888/ai-chat-split-screen
 
+![AI多視窗對話分屏器畫面](screenshot.png)
+
 ## 怎麼開
 
 1. 解壓縮 zip 到一個你找得到的位置（例如 `D:\AI多視窗對話分屏器\`）。
