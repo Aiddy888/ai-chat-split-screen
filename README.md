@@ -1,4 +1,4 @@
-# AI多視窗對話分屏器 v0.7.3
+# AI多視窗對話分屏器 v0.7.4
 
 一個視窗分屏，同時看好幾隻 AI 對話帳號。內建主流大語言模型登入窗口預設：Muse、ChatGPT、Claude、Gemini、Grok、DeepSeek、Copilot、Perplexity、Meta AI、Kimi、千問 Qwen、豆包，也可自訂網址。左欄小框排列每隻帳號、點選切換右邊大對話框；左欄頭像預設用各大模型的商標圖像（各服務官方站台圖示，僅供識別該服務，商標權屬各公司），也可擷取帳號頭像或手動設定。
 每個帳號一個完全隔離的登入資料夾，同時登入、互不串號。
@@ -9,7 +9,7 @@
 
 1. 解壓縮 zip 到一個你找得到的位置（例如 `D:\AI多視窗對話分屏器\`）。
    **不要放在 Program Files**，程式要在自己旁邊寫設定與登入資料。
-2. 雙擊 `EggSplitShell.exe`。
+2. 雙擊 `AISplitShell.exe`。
 3. 第一次開會跳 Windows SmartScreen 警告（見下方），按「其他資訊 → 仍要執行」。
 4. 起始版型是左小框＋右大框，預設兩隻 Muse，點左邊小框切換，各自登入自己的帳號即可；右鍵小框可改名。
    登入彈窗會在同一帳號的資料夾內開，登入狀態只回到該帳號。
@@ -40,7 +40,7 @@
 
 ```
 AI多視窗對話分屏器\
-  EggSplitShell.exe
+  AISplitShell.exe
   settings.json          ← 設定（AI名、顏色、版型、視窗位置）
   data\
     dandan\          ← AIAI的登入資料（cookie 等，WebView2 管理）
@@ -64,7 +64,7 @@ Windows SmartScreen 可能顯示「Windows 已保護您的電腦」。
 核對雜湊（PowerShell，在解壓資料夾內）：
 
 ```powershell
-Get-FileHash .\EggSplitShell.exe -Algorithm SHA256
+Get-FileHash .\AISplitShell.exe -Algorithm SHA256
 ```
 
 與 `SHA256SUMS.txt` 裡的對照。
