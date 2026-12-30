@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.7
+// AI多視窗對話分屏器 v0.7.8
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -108,6 +108,7 @@ internal sealed class MainForm : Form
             _splitter.Capture = false;
             _splitter.BackColor = Color.FromArgb(90, 90, 96);
             SaveSettings();
+            _rail.Refresh();
         };
         _splitter.DoubleClick += (_, _) =>
         {
@@ -358,7 +359,7 @@ internal sealed class MainForm : Form
         _railAddCard.MouseWheel += RailMouseWheel;
         _railFooter = new Label
         {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.7 · MIT License",
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.8 · MIT License",
             ForeColor = Color.FromArgb(140, 132, 155),
             Font = new Font("Microsoft JhengHei UI", 8.5f),
             TextAlign = ContentAlignment.MiddleCenter,
@@ -391,9 +392,18 @@ internal sealed class MainForm : Form
     private void RebuildRail()
     {
         // 重建卡片（切換帳號、改名、換頭像）時保留捲動位置，不跳回最上面。
+        // 先把卷軸歸零再放卡片：WinForms 在捲動狀態下新增控件會把捲動量
+        // 吃進控件座標，捲回最上面時就會空出一大塊（v0.7.7 實測 bug）。
         int scrollY = -_railScroll.AutoScrollPosition.Y;
+        _railScroll.AutoScrollPosition = new Point(0, 0);
+        _railScroll.AutoScrollMinSize = Size.Empty;
         _railScroll.SuspendLayout();
-        while (_railScroll.Controls.Count > 0) _railScroll.Controls[0].Dispose();
+        while (_railScroll.Controls.Count > 0)
+        {
+            var old = _railScroll.Controls[0];
+            _railScroll.Controls.Remove(old);
+            old.Dispose();
+        }
         int y = 2;
         foreach (var pane in _panes)
         {
@@ -406,10 +416,15 @@ internal sealed class MainForm : Form
             };
             card.Click += (_, _) =>
             {
-                _settings.SelectedEggId = pane.Egg.Id;
-                SaveSettings();
-                RebuildRail();
-                ArrangePanes();
+                // 延後重建：不要在卡片自己的 Click 事件裡把它 Dispose 掉，
+                // 不然舊卡的畫面會殘留在左欄上（v0.7.8 實測殘影）。
+                BeginInvoke(() =>
+                {
+                    _settings.SelectedEggId = pane.Egg.Id;
+                    SaveSettings();
+                    RebuildRail();
+                    ArrangePanes();
+                });
             };
             var menu = new ContextMenuStrip();
             menu.Items.Add("擷取帳號頭像…", null, async (_, _) =>
@@ -456,6 +471,7 @@ internal sealed class MainForm : Form
         int max = _railContentHeight - _railScroll.ClientSize.Height;
         if (max > 0)
             _railScroll.AutoScrollPosition = new Point(0, Math.Clamp(scrollY, 0, max));
+        _rail.Refresh();
     }
 
     private string AvatarPath(EggConfig egg) =>
@@ -605,6 +621,7 @@ internal sealed class MainForm : Form
         int max = _railContentHeight - scrollHeight;
         if (max > 0 && scrollY > 0)
             _railScroll.AutoScrollPosition = new Point(0, Math.Clamp(scrollY, 0, max));
+        _rail.Invalidate(true);
     }
 
     private void ArrangePanes()
@@ -673,7 +690,7 @@ internal sealed class MainForm : Form
         };
         var label = new Label
         {
-            Text = "AI多視窗對話分屏器 v0.7.7\n\n" +
+            Text = "AI多視窗對話分屏器 v0.7.8\n\n" +
                    "© 2026 黑色曼陀羅＆星の喵\n\n" +
                    "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
                    "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
@@ -707,7 +724,7 @@ internal sealed class MainForm : Form
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.7\n\n" +
+            "AI多視窗對話分屏器 v0.7.8\n\n" +
             "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
             $"設定檔：{_settingsPath}\n" +
             $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
@@ -747,6 +764,8 @@ internal sealed class RailCard : Panel
         _selected = selected;
         _isAdd = isAdd;
         DoubleBuffered = true;
+        // 拉寬左欄時整張卡重畫，不然舊邊框會留殘影（v0.7.8 實測 bug）。
+        SetStyle(ControlStyles.ResizeRedraw, true);
         Cursor = Cursors.Hand;
         BackColor = Color.FromArgb(35, 32, 40);
         MouseEnter += (_, _) => { _hover = true; Invalidate(); };
@@ -774,6 +793,7 @@ internal sealed class RailCard : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(BackColor);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var rect = new Rectangle(2, 2, Width - 5, Height - 5);
         using var path = Rounded(rect, 22);
