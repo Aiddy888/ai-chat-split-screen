@@ -1,4 +1,4 @@
-# AI多視窗對話分屏器 v0.7.7
+# AI多視窗對話分屏器 v0.7.8
 
 一個視窗分屏，同時看多個 AI 對話帳號。內建主流大語言模型登入窗口預設：Muse、ChatGPT、Claude、Gemini、Grok、DeepSeek、Copilot、Perplexity、Meta AI、Kimi、千問 Qwen、豆包，也可自訂網址。收錄原則：只收直連自家模型的服務，不收純代理聚合平台。
 
