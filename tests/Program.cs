@@ -2,7 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using EggSplitShell;
+using AISplitShell;
 
 int failures = 0;
 void Check(bool cond, string name)
