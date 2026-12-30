@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.5
+// AI多視窗對話分屏器 v0.7.6
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -402,7 +402,7 @@ internal sealed class MainForm : Form
         _rail.Controls.Add(addCard);
         var footer = new Label
         {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.5 · MIT License",
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.6 · MIT License",
             ForeColor = Color.FromArgb(140, 132, 155),
             Font = new Font("Microsoft JhengHei UI", 8.5f),
             TextAlign = ContentAlignment.MiddleCenter,
@@ -552,7 +552,7 @@ internal sealed class MainForm : Form
         {
             int sw = _container.ClientSize.Width;
             int sh = _container.ClientSize.Height;
-            int railW = Math.Clamp(_settings.SidebarWidth, 200, Math.Max(120, sw - 320));
+            int railW = Math.Clamp(_settings.SidebarWidth, Math.Min(200, Math.Max(120, sw - 320)), Math.Max(120, sw - 320));
             _rail.Visible = true;
             _rail.SetBounds(0, 0, railW, sh);
             if (_rail.Controls.Count != _panes.Count + 3) RebuildRail();
@@ -611,7 +611,7 @@ internal sealed class MainForm : Form
         };
         var label = new Label
         {
-            Text = "AI多視窗對話分屏器 v0.7.5\n\n" +
+            Text = "AI多視窗對話分屏器 v0.7.6\n\n" +
                    "© 2026 黑色曼陀羅＆星の喵\n\n" +
                    "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
                    "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
@@ -645,7 +645,7 @@ internal sealed class MainForm : Form
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.5\n\n" +
+            "AI多視窗對話分屏器 v0.7.6\n\n" +
             "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
             $"設定檔：{_settingsPath}\n" +
             $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
