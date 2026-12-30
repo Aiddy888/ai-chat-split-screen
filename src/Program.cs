@@ -1,0 +1,1200 @@
+// AI多視窗對話分屏器 v0.7.3
+// 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
+// 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
+// 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
+// 頭像由截圖裁切；不送出任何資料。
+//           遙測、自動更新、開機自啟、雲端同步。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace EggSplitShell;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main()
+    {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.ThreadException += (_, e) =>
+            MessageBox.Show("發生未預期的錯誤，程式會繼續跑。\n\n" + e.Exception.Message,
+                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Application.Run(new MainForm());
+    }
+}
+
+internal sealed class MainForm : Form
+{
+    private readonly string _baseDir = AppContext.BaseDirectory;
+    private readonly string _settingsPath;
+    private readonly AppSettings _settings;
+    private readonly Panel _container = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(45, 45, 48) };
+    private readonly List<EggPane> _panes = new();
+    private readonly ComboBox _layoutBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly Panel _splitter = new()
+    {
+        Width = 8,
+        BackColor = Color.FromArgb(90, 90, 96),
+        Cursor = Cursors.SizeWE,
+    };
+    private readonly Panel _rail = new() { BackColor = Color.FromArgb(35, 32, 40), Visible = false };
+    private bool _draggingSplitter;
+    private bool _runtimeMissing;
+
+    public MainForm()
+    {
+        _settingsPath = Path.Combine(_baseDir, "settings.json");
+        string legacy = Path.Combine(_baseDir, "eggs.json");
+        if (!File.Exists(_settingsPath) && File.Exists(legacy))
+        {
+            try { File.Copy(legacy, _settingsPath); } catch { }
+        }
+        _settings = SettingsStore.Load(_settingsPath, out string? loadError);
+
+        Text = "AI多視窗對話分屏器";
+        Font = new Font("Microsoft JhengHei UI", 9.5f);
+        MinimumSize = new Size(720, 480);
+        Icon = EggIcon.Create();
+        RestoreWindowBounds();
+
+        var toolbar = BuildToolbar();
+        Controls.Add(_container);
+        Controls.Add(toolbar);
+        _container.Resize += (_, _) => ArrangePanes();
+        _container.Controls.Add(_rail);
+        _container.Controls.Add(_splitter);
+        _splitter.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            _draggingSplitter = true;
+            _splitter.Capture = true;
+            _splitter.BackColor = Color.FromArgb(242, 153, 74);
+        };
+        _splitter.MouseMove += (_, e) =>
+        {
+            if (!_draggingSplitter || _container.ClientSize.Width <= 0) return;
+            int x = _splitter.Left + e.X;
+            if (_settings.Layout == "sidebar")
+                _settings.SidebarWidth = Math.Clamp(x, 200, 420);
+            else
+                _settings.SplitRatio = Math.Clamp(
+                    (double)x / _container.ClientSize.Width, 0.15, 0.85);
+            ArrangePanes();
+        };
+        _splitter.MouseUp += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || !_draggingSplitter) return;
+            _draggingSplitter = false;
+            _splitter.Capture = false;
+            _splitter.BackColor = Color.FromArgb(90, 90, 96);
+            SaveSettings();
+        };
+        _splitter.DoubleClick += (_, _) =>
+        {
+            if (_settings.Layout == "sidebar") _settings.SidebarWidth = 250;
+            else _settings.SplitRatio = 0.5;
+            ArrangePanes();
+            SaveSettings();
+        };
+
+        // 先檢查 WebView2 Runtime 在不在；不在就友善提示，不崩潰。
+        try
+        {
+            string version = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            if (string.IsNullOrEmpty(version)) _runtimeMissing = true;
+        }
+        catch
+        {
+            _runtimeMissing = true;
+        }
+
+        foreach (var egg in _settings.Eggs)
+            AddPane(egg, save: false);
+
+        Shown += (_, _) =>
+        {
+            if (loadError != null)
+                MessageBox.Show(
+                    "設定檔讀取失敗，已改用預設兩個 Muse，原檔已備份成 settings.json.corrupt-*。\n\n原因：" + loadError,
+                    "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (_runtimeMissing)
+            {
+                var result = MessageBox.Show(
+                    "這台電腦找不到 Microsoft Edge WebView2 Runtime，分屏殼需要它才能顯示 Muse。\n\n" +
+                    "Windows 11 與多數 Windows 10 已內建；若沒有，請到微軟官方頁面下載 Evergreen Bootstrapper 安裝後再開一次。\n\n" +
+                    "要現在用預設瀏覽器開啟官方下載頁嗎？",
+                    "缺少 WebView2 Runtime", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (result == DialogResult.Yes)
+                    OpenExternal("https://developer.microsoft.com/microsoft-edge/webview2/");
+            }
+        };
+    }
+
+    private ToolStrip BuildToolbar()
+    {
+        var strip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3) };
+        strip.Items.Add(new ToolStripLabel("AI多視窗對話分屏器") { Font = new Font(Font, FontStyle.Bold) });
+        strip.Items.Add(new ToolStripSeparator());
+        strip.Items.Add(new ToolStripLabel("版型"));
+        _layoutBox.Items.AddRange(new object[] { "自動", "左右", "上下", "格狀", "側欄" });
+        _layoutBox.SelectedIndex = _settings.Layout switch
+        {
+            "columns" => 1,
+            "rows" => 2,
+            "grid" => 3,
+            "sidebar" => 4,
+            _ => 0,
+        };
+        _layoutBox.SelectedIndexChanged += (_, _) =>
+        {
+            _settings.Layout = _layoutBox.SelectedIndex switch
+            {
+                1 => "columns",
+                2 => "rows",
+                3 => "grid",
+                4 => "sidebar",
+                _ => "auto",
+            };
+            SaveSettings();
+            ArrangePanes();
+        };
+        strip.Items.Add(new ToolStripControlHost(_layoutBox));
+
+        var refreshAll = new ToolStripButton("⟳ 重新整理全部");
+        refreshAll.Click += (_, _) => { foreach (var p in _panes) p.Reload(); };
+        strip.Items.Add(refreshAll);
+
+        var about = new ToolStripButton("說明");
+        about.Click += (_, _) => ShowAbout();
+        var copyright = new ToolStripButton("關於");
+        copyright.Click += (_, _) => ShowCopyright();
+        strip.Items.Add(about);
+        strip.Items.Add(copyright);
+        return strip;
+    }
+
+    private void RestoreWindowBounds()
+    {
+        Width = Math.Clamp(_settings.WindowWidth, 720, 7680);
+        Height = Math.Clamp(_settings.WindowHeight, 480, 4320);
+        if (_settings.WindowX.HasValue && _settings.WindowY.HasValue)
+        {
+            var rect = new Rectangle(_settings.WindowX.Value, _settings.WindowY.Value, Width, Height);
+            bool visible = false;
+            foreach (var screen in Screen.AllScreens)
+                if (screen.WorkingArea.IntersectsWith(rect)) visible = true;
+            if (visible)
+            {
+                StartPosition = FormStartPosition.Manual;
+                Location = rect.Location;
+            }
+        }
+        if (_settings.Maximized) WindowState = FormWindowState.Maximized;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (WindowState == FormWindowState.Normal)
+        {
+            _settings.WindowX = Location.X;
+            _settings.WindowY = Location.Y;
+            _settings.WindowWidth = Width;
+            _settings.WindowHeight = Height;
+            _settings.Maximized = false;
+        }
+        else if (WindowState == FormWindowState.Maximized)
+        {
+            _settings.Maximized = true;
+            var b = RestoreBounds;
+            _settings.WindowX = b.X;
+            _settings.WindowY = b.Y;
+            _settings.WindowWidth = b.Width;
+            _settings.WindowHeight = b.Height;
+        }
+        SaveSettings();
+        base.OnFormClosing(e);
+    }
+
+    private void SaveSettings()
+    {
+        try { SettingsStore.Save(_settingsPath, _settings); }
+        catch (Exception ex)
+        {
+            MessageBox.Show("設定存檔失敗（settings.json），這次的變更重開後可能不見。\n\n" + ex.Message,
+                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void AddEgg()
+    {
+        var preset = PresetDialog.Show(this);
+        if (preset == null) return;
+        string name = preset.Value.Name;
+        string url = preset.Value.Url;
+        if (url.Length == 0)
+        {
+            string? customName = InputDialog.Show(this, "新增 AI", "這個 AI 叫什麼名字？", "");
+            if (string.IsNullOrWhiteSpace(customName)) return;
+            name = customName.Trim();
+            string? customUrl = InputDialog.Show(this, "新增 AI", "要開的網址：", "https://");
+            if (string.IsNullOrWhiteSpace(customUrl) || customUrl.Trim() == "https://") return;
+            url = customUrl.Trim();
+            if (!url.StartsWith("https://") && !url.StartsWith("http://"))
+                url = "https://" + url;
+        }
+        else
+        {
+            string? renamed = InputDialog.Show(this, "新增 AI",
+                "名字（可改成你的叫法，例如自己的叫法）：", name);
+            if (renamed == null) return;
+            if (!string.IsNullOrWhiteSpace(renamed)) name = renamed.Trim();
+        }
+        var ids = new HashSet<string>();
+        foreach (var e in _settings.Eggs) ids.Add(e.Id);
+        var egg = new EggConfig
+        {
+            Id = EggIdentity.NewId(ids),
+            Name = name,
+            Color = EggIdentity.NextColor(_settings.Eggs),
+            Url = url,
+        };
+        _settings.Eggs.Add(egg);
+        SaveSettings();
+        AddPane(egg, save: false);
+    }
+
+    private void AddPane(EggConfig egg, bool save)
+    {
+        var pane = new EggPane(egg, _baseDir, _runtimeMissing);
+        pane.RenameRequested += (_, _) =>
+        {
+            string? name = InputDialog.Show(this, "改名", "新的名字：", egg.Name);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            egg.Name = name.Trim();
+            pane.RefreshHeader();
+            RebuildRail();
+            SaveSettings();
+        };
+        pane.RemoveRequested += (_, _) => RemovePane(pane);
+        pane.AvatarCaptured += (_, _) => RebuildRail();
+        _panes.Add(pane);
+        _container.Controls.Add(pane);
+        ArrangePanes();
+        _ = pane.InitializeAsync();
+        if (save) SaveSettings();
+    }
+
+    private void RemovePane(EggPane pane)
+    {
+        if (_panes.Count <= 1)
+        {
+            MessageBox.Show("至少要留一個 AI。想換帳號的話，在格子裡登出再登入即可。",
+                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        string dataPath = Path.Combine(_baseDir, "data", pane.Egg.Id);
+        var result = MessageBox.Show(
+            $"確定要把「{pane.Egg.Name}」從分屏移除嗎？\n\n" +
+            "只會移除設定與格子，不會刪除登入資料。\n" +
+            $"登入資料保留在：\n{dataPath}\n\n" +
+            "想徹底登出／清掉這個帳號，請關閉程式後自己手動刪除上面那個資料夾。",
+            "移除 AI", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (result != DialogResult.Yes) return;
+
+        _panes.Remove(pane);
+        _container.Controls.Remove(pane);
+        _settings.Eggs.Remove(pane.Egg);
+        pane.Dispose();
+        SaveSettings();
+        ArrangePanes();
+    }
+
+    private EggPane SelectedPane()
+    {
+        foreach (var p in _panes)
+            if (p.Egg.Id == _settings.SelectedEggId) return p;
+        return _panes[0];
+    }
+
+    private void RebuildRail()
+    {
+        _rail.SuspendLayout();
+        while (_rail.Controls.Count > 0) _rail.Controls[0].Dispose();
+        var title = new Label
+        {
+            Text = "AI 們",
+            ForeColor = Color.FromArgb(245, 240, 235),
+            Font = new Font("Microsoft JhengHei UI", 14f, FontStyle.Bold),
+            AutoSize = false,
+            Height = 42,
+            Padding = new Padding(14, 10, 0, 0),
+        };
+        _rail.Controls.Add(title);
+        int y = 50;
+        foreach (var pane in _panes)
+        {
+            bool selected = pane == SelectedPane();
+            var card = new RailCard(pane.Egg.Name, LoadAvatar(pane.Egg),
+                BrandMark(pane.Egg.Url).Color ?? EggPane.ParseColor(pane.Egg.Color), selected)
+            {
+                Top = y,
+                Height = 104,
+            };
+            card.Click += (_, _) =>
+            {
+                _settings.SelectedEggId = pane.Egg.Id;
+                SaveSettings();
+                RebuildRail();
+                ArrangePanes();
+            };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("擷取帳號頭像…", null, async (_, _) =>
+            {
+                // 網頁要先顯示出來才截得到圖，所以先切到這一格。
+                _settings.SelectedEggId = pane.Egg.Id;
+                SaveSettings();
+                RebuildRail();
+                ArrangePanes();
+                await Task.Delay(400);
+                await pane.CaptureAvatarAsync();
+            });
+            menu.Items.Add("手動設定頭像…", null, (_, _) => SetAvatar(pane));
+            menu.Items.Add("設定網址…", null, (_, _) =>
+            {
+                string? url = InputDialog.Show(this, "設定網址",
+                    "這個 AI 要開的網址（例如 https://grok.com）：", pane.Egg.Url);
+                if (string.IsNullOrWhiteSpace(url)) return;
+                if (!url.StartsWith("https://") && !url.StartsWith("http://"))
+                    url = "https://" + url.Trim();
+                pane.Egg.Url = url.Trim();
+                SaveSettings();
+                pane.NavigateHome();
+            });
+            menu.Items.Add("改名…", null, (_, _) =>
+            {
+                string? name = InputDialog.Show(this, "改名", "新的名字：", pane.Egg.Name);
+                if (string.IsNullOrWhiteSpace(name)) return;
+                pane.Egg.Name = name.Trim();
+                pane.RefreshHeader();
+                SaveSettings();
+                RebuildRail();
+            });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("移除這個 AI", null, (_, _) => RemovePane(pane));
+            card.ContextMenuStrip = menu;
+            _rail.Controls.Add(card);
+            y += 116;
+        }
+        var addCard = new RailCard("＋ 新增 AI", null, Color.FromArgb(150, 145, 160), false, isAdd: true)
+        {
+            Top = y + 2,
+            Height = 72,
+        };
+        addCard.Click += (_, _) => AddEgg();
+        _rail.Controls.Add(addCard);
+        var footer = new Label
+        {
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.3 · MIT License",
+            ForeColor = Color.FromArgb(140, 132, 155),
+            Font = new Font("Microsoft JhengHei UI", 8.5f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            AutoSize = false,
+            Height = 44,
+            Tag = "footer",
+        };
+        _rail.Controls.Add(footer);
+        _rail.ResumeLayout();
+        SizeRailButtons();
+    }
+
+    private string AvatarPath(EggConfig egg) =>
+        Path.Combine(_baseDir, "avatars", egg.Id + ".png");
+
+    private Image LoadAvatar(EggConfig egg)
+    {
+        try
+        {
+            string path = AvatarPath(egg);
+            if (File.Exists(path))
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read);
+                using var src = Image.FromStream(fs);
+                return new Bitmap(src, new Size(96, 96));
+            }
+            string? brand = BrandResource(egg.Url);
+            if (brand != null)
+            {
+                using var stream = typeof(MainForm).Assembly.GetManifestResourceStream(brand);
+                if (stream != null)
+                {
+                    using var src = Image.FromStream(stream);
+                    return new Bitmap(src, new Size(96, 96));
+                }
+            }
+        }
+        catch { /* 頭像壞掉就用預設圖，不崩潰 */ }
+        // 公開版預設頭像：各大模型的標準識別色＋標誌字母（星語 2026-12-30 定案，
+        // 不抓帳號頭像也一眼認得出；手動抓取/設定仍可覆蓋）。
+        var (brandMark, brandColor) = BrandMark(egg.Url);
+        var bmp = new Bitmap(96, 96);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(brandColor ?? EggPane.ParseColor(egg.Color));
+            g.FillEllipse(brush, 2, 2, 92, 92);
+            string initial = brandMark ??
+                (string.IsNullOrEmpty(egg.Name) ? "AI" : egg.Name.Substring(0, 1));
+            using var font = new Font("Microsoft JhengHei UI", 36f, FontStyle.Bold);
+            var size = g.MeasureString(initial, font);
+            g.DrawString(initial, font, Brushes.White,
+                (96 - size.Width) / 2, (96 - size.Height) / 2);
+        }
+        return bmp;
+    }
+
+    private static string? BrandResource(string url)
+    {
+        string host = "";
+        try { host = new Uri(url).Host.ToLowerInvariant(); } catch { }
+        return host switch
+        {
+            "muse.ai" => "brand-muse.png",
+            "chatgpt.com" => "brand-chatgpt.png",
+            "claude.ai" => "brand-claude.png",
+            "gemini.google.com" => "brand-gemini.png",
+            "grok.com" => "brand-grok.png",
+            "chat.deepseek.com" => "brand-deepseek.png",
+            "copilot.microsoft.com" => "brand-copilot.png",
+            "www.perplexity.ai" => "brand-perplexity.png",
+            "www.meta.ai" => "brand-metaai.png",
+            "www.kimi.com" => "brand-kimi.png",
+            "chat.qwen.ai" => "brand-qwen.png",
+            "www.doubao.com" => "brand-doubao.png",
+            _ => null,
+        };
+    }
+
+    internal static Color? BrandColorFor(string url) => BrandMark(url).Color;
+
+    private static (string? Mark, Color? Color) BrandMark(string url)
+    {
+        string host = "";
+        try { host = new Uri(url).Host.ToLowerInvariant(); } catch { }
+        return host switch
+        {
+            "muse.ai" => ("M", Color.FromArgb(0, 100, 224)),
+            "chatgpt.com" => ("G", Color.FromArgb(16, 163, 127)),
+            "claude.ai" => ("C", Color.FromArgb(217, 119, 87)),
+            "gemini.google.com" => ("✦", Color.FromArgb(66, 133, 244)),
+            "grok.com" => ("X", Color.FromArgb(220, 220, 220)),
+            "chat.deepseek.com" => ("D", Color.FromArgb(77, 107, 254)),
+            "copilot.microsoft.com" => ("Co", Color.FromArgb(124, 58, 237)),
+            "www.perplexity.ai" => ("P", Color.FromArgb(32, 128, 128)),
+            "www.meta.ai" => ("∞", Color.FromArgb(0, 100, 224)),
+            "www.kimi.com" => ("K", Color.FromArgb(0, 122, 255)),
+            "chat.qwen.ai" => ("Q", Color.FromArgb(0, 0, 255)),
+            "www.doubao.com" => ("豆", Color.FromArgb(230, 60, 60)),
+            _ => (null, null),
+        };
+    }
+
+    private void SetAvatar(EggPane pane)
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = $"選「{pane.Egg.Name}」的頭像圖片",
+            Filter = "圖片檔|*.png;*.jpg;*.jpeg;*.bmp;*.gif",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(_baseDir, "avatars"));
+            using var src = Image.FromFile(dlg.FileName);
+            int s = Math.Min(src.Width, src.Height);
+            using var square = new Bitmap(128, 128);
+            using (var g = Graphics.FromImage(square))
+                g.DrawImage(src, new Rectangle(0, 0, 128, 128),
+                    new Rectangle((src.Width - s) / 2, (src.Height - s) / 2, s, s),
+                    GraphicsUnit.Pixel);
+            square.Save(AvatarPath(pane.Egg), System.Drawing.Imaging.ImageFormat.Png);
+            RebuildRail();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("頭像設定失敗：" + ex.Message, "AI多視窗對話分屏器",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void SizeRailButtons()
+    {
+        foreach (Control c in _rail.Controls)
+        {
+            c.Left = 12;
+            c.Width = Math.Max(60, _rail.ClientSize.Width - 24);
+            if (c.Tag as string == "footer")
+                c.Top = Math.Max(0, _rail.ClientSize.Height - c.Height - 10);
+        }
+    }
+
+    private void ArrangePanes()
+    {
+        if (_panes.Count == 0) return;
+        if (_settings.Layout == "sidebar")
+        {
+            int sw = _container.ClientSize.Width;
+            int sh = _container.ClientSize.Height;
+            int railW = Math.Clamp(_settings.SidebarWidth, 200, Math.Max(120, sw - 320));
+            _rail.Visible = true;
+            _rail.SetBounds(0, 0, railW, sh);
+            if (_rail.Controls.Count != _panes.Count + 3) RebuildRail();
+            SizeRailButtons();
+            var selected = SelectedPane();
+            foreach (var pane in _panes)
+            {
+                pane.Visible = pane == selected;
+                if (pane.Visible)
+                    pane.SetBounds(railW + 3, 3, Math.Max(50, sw - railW - 6), Math.Max(50, sh - 6));
+            }
+            _splitter.Visible = true;
+            _splitter.SetBounds(railW - _splitter.Width / 2, 0, _splitter.Width, sh);
+            _splitter.BringToFront();
+            return;
+        }
+        _rail.Visible = false;
+        foreach (var pane in _panes) pane.Visible = true;
+        var cells = LayoutCalculator.Compute(_panes.Count, _settings.Layout, _settings.SplitRatio);
+        int w = _container.ClientSize.Width;
+        int h = _container.ClientSize.Height;
+        const int gap = 3;
+        for (int i = 0; i < _panes.Count; i++)
+        {
+            var c = cells[i];
+            int x = (int)Math.Round(c.X * w) + gap;
+            int y = (int)Math.Round(c.Y * h) + gap;
+            int cw = (int)Math.Round(c.Width * w) - gap * 2;
+            int ch = (int)Math.Round(c.Height * h) - gap * 2;
+            _panes[i].SetBounds(x, y, Math.Max(cw, 50), Math.Max(ch, 50));
+        }
+        bool showSplitter =
+            (_settings.Layout == "columns" && _panes.Count == 2) ||
+            (_settings.Layout == "auto" && _panes.Count is 2 or 3);
+        _splitter.Visible = showSplitter;
+        if (showSplitter)
+        {
+            int sx = (int)Math.Round(_settings.SplitRatio * w) - _splitter.Width / 2;
+            _splitter.SetBounds(Math.Clamp(sx, 0, Math.Max(0, w - _splitter.Width)), 0, _splitter.Width, h);
+            _splitter.BringToFront();
+        }
+    }
+
+    private void ShowCopyright()
+    {
+        MessageBox.Show(
+            "AI多視窗對話分屏器 v0.7.3\n\n" +
+            "© 2026 黑色曼陀羅＆星の喵\n\n" +
+            "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
+            "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
+            "本程式不隸屬於任何 AI 公司；各服務名稱與商標圖像之權利屬其各自公司，\n" +
+            "圖示僅供識別該服務之用。",
+            "關於", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void ShowAbout()
+    {
+        MessageBox.Show(
+            "AI多視窗對話分屏器 v0.7.3\n\n" +
+            "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
+            $"設定檔：{_settingsPath}\n" +
+            $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
+            "登出＝關閉程式後手動刪該帳號的 data 資料夾；移除帳號不會刪資料。\n\n" +
+            "安全邊界：本程式不讀 cookie、不存密碼、不自動核准、只在擷取頭像時執行定位腳本、\n" +
+            "不連任何伺服器、不自動更新、不開機自啟。\n" +
+            "登入彈窗在同一帳號的資料夾內開；一般外部連結用預設瀏覽器開。\n" +
+            "麥克風／攝影機／通知權限會先問你。",
+            "說明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    internal static void OpenExternal(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { /* 開不了就算了，不崩潰 */ }
+    }
+}
+
+
+internal sealed class RailCard : Panel
+{
+    private readonly string _name;
+    private readonly Image? _avatar;
+    private readonly Color _accent;
+    private readonly bool _selected;
+    private readonly bool _isAdd;
+    private bool _hover;
+
+    public RailCard(string name, Image? avatar, Color accent, bool selected, bool isAdd = false)
+    {
+        _name = name;
+        _avatar = avatar;
+        _accent = accent;
+        _selected = selected;
+        _isAdd = isAdd;
+        DoubleBuffered = true;
+        Cursor = Cursors.Hand;
+        BackColor = Color.FromArgb(35, 32, 40);
+        MouseEnter += (_, _) => { _hover = true; Invalidate(); };
+        MouseLeave += (_, _) => { _hover = false; Invalidate(); };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _avatar?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath();
+        int d = radius * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var rect = new Rectangle(2, 2, Width - 5, Height - 5);
+        using var path = Rounded(rect, 22);
+        Color fill = _isAdd
+            ? (_hover ? Color.FromArgb(52, 48, 62) : Color.FromArgb(42, 39, 50))
+            : _selected
+                ? Color.FromArgb(66, 58, 74)
+                : (_hover ? Color.FromArgb(56, 51, 66) : Color.FromArgb(47, 43, 56));
+        using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+        using (var pen = new Pen(_selected ? _accent : Color.FromArgb(84, 78, 98),
+                   _selected ? 3f : 1.5f))
+        {
+            if (_isAdd) pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
+            g.DrawPath(pen, path);
+        }
+        if (_isAdd)
+        {
+            using var font = new Font("Microsoft JhengHei UI", 13f, FontStyle.Bold);
+            var size = g.MeasureString(_name, font);
+            using var brush = new SolidBrush(Color.FromArgb(205, 198, 215));
+            g.DrawString(_name, font, brush, (Width - size.Width) / 2, (Height - size.Height) / 2);
+            return;
+        }
+        int avatarSize = 76;
+        var avatarRect = new Rectangle(14, (Height - avatarSize) / 2, avatarSize, avatarSize);
+        if (_avatar != null)
+        {
+            using var clip = new System.Drawing.Drawing2D.GraphicsPath();
+            clip.AddEllipse(avatarRect);
+            var oldClip = g.Clip;
+            g.SetClip(clip);
+            g.DrawImage(_avatar, avatarRect);
+            g.Clip = oldClip;
+        }
+        using (var pen = new Pen(_accent, _selected ? 4f : 2.5f))
+            g.DrawEllipse(pen, avatarRect);
+        int textX = avatarRect.Right + 14;
+        using (var font = new Font("Microsoft JhengHei UI", 14f, FontStyle.Bold))
+        using (var brush = new SolidBrush(Color.White))
+            g.DrawString(_name, font, brush, textX, Height / 2 - 30);
+        string status = _selected ? "● 使用中" : "點我切換";
+        using (var font = new Font("Microsoft JhengHei UI", 9.5f))
+        using (var brush = new SolidBrush(_selected ? _accent : Color.FromArgb(165, 158, 178)))
+            g.DrawString(status, font, brush, textX + 2, Height / 2 + 4);
+    }
+}
+
+internal static class ColorUtil
+{
+    public static Color Blend(Color a, Color b, float t) => Color.FromArgb(
+        (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+    public static Color TextOn(Color bg) =>
+        (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) > 150 ? Color.FromArgb(30, 30, 30) : Color.White;
+}
+
+internal sealed class EmbossedButton : Button
+{
+    private readonly Color _brand;
+    private bool _hover, _down;
+    public EmbossedButton(Color brand)
+    {
+        _brand = brand;
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        ForeColor = ColorUtil.TextOn(brand);
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        MouseEnter += (_, _) => { _hover = true; Invalidate(); };
+        MouseLeave += (_, _) => { _hover = _down = false; Invalidate(); };
+        MouseDown += (_, _) => { _down = true; Invalidate(); };
+        MouseUp += (_, _) => { _down = false; Invalidate(); };
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Color top = ColorUtil.Blend(_brand, Color.White, _down ? 0.05f : _hover ? 0.35f : 0.25f);
+        Color bottom = ColorUtil.Blend(_brand, Color.Black, _down ? 0.25f : 0.12f);
+        if (_down) (top, bottom) = (bottom, top);
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        using var path = Rounded(rect, 0);
+        using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(rect, top, bottom, 90f))
+            g.FillPath(brush, path);
+        // 浮雕：上緣高光、下緣陰影
+        using var hi = new Pen(Color.FromArgb(160, Color.White), 1f);
+        using var sh = new Pen(Color.FromArgb(140, Color.Black), 1f);
+        g.DrawLine(_down ? sh : hi, 0, 1, Width - 1, 1);
+        g.DrawLine(_down ? hi : sh, 0, Height - 2, Width - 1, Height - 2);
+        using var border = new Pen(ColorUtil.Blend(_brand, Color.Black, 0.35f), 1f);
+        g.DrawPath(border, path);
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+        var textRect = new Rectangle(0, _down ? 1 : 0, Width, Height);
+        if (ForeColor == Color.White)
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(1, textRect.Y + 1, Width, Height),
+                Color.FromArgb(120, Color.Black), flags);
+        TextRenderer.DrawText(g, Text, Font, textRect, ForeColor, flags);
+    }
+    private static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        if (radius <= 0) { p.AddRectangle(r); return p; }
+        int d = radius * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+}
+
+internal sealed class EggPane : Panel
+{
+    public EggConfig Egg { get; }
+    public event EventHandler? RenameRequested;
+    public event EventHandler? RemoveRequested;
+    public event EventHandler? AvatarCaptured;
+    private bool _capturing;
+
+    private readonly string _baseDir;
+    private readonly bool _runtimeMissing;
+    private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
+    private readonly Label _nameLabel = new() { AutoSize = true, Font = new Font("Microsoft JhengHei UI", 10f, FontStyle.Bold) };
+    private readonly Label _dotLabel = new() { AutoSize = true, Text = "●", Font = new Font("Microsoft JhengHei UI", 12f) };
+    private readonly Button _back;
+    private readonly Button _forward;
+    private readonly Button _reload;
+    private readonly Button _home;
+    private CoreWebView2Environment? _environment;
+    private bool _ready;
+
+    public EggPane(EggConfig egg, string baseDir, bool runtimeMissing)
+    {
+        Egg = egg;
+        _back = HeaderButton("◀");
+        _forward = HeaderButton("▶");
+        _reload = HeaderButton("⟳");
+        _home = HeaderButton("⌂ 首頁");
+        _baseDir = baseDir;
+        _runtimeMissing = runtimeMissing;
+        BackColor = Color.White;
+        BorderStyle = BorderStyle.FixedSingle;
+
+        var header = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 34,
+            WrapContents = false,
+            Padding = new Padding(4, 3, 4, 3),
+            BackColor = Blend(MainForm.BrandColorFor(egg.Url) ?? ParseColor(egg.Color), Color.White, 0.88f),
+        };
+        var stripe = new Panel { Dock = DockStyle.Left, Width = 5, BackColor = MainForm.BrandColorFor(egg.Url) ?? ParseColor(egg.Color) };
+
+        var rename = HeaderButton("✎ 改名");
+        var remove = HeaderButton("✕ 移除");
+        _back.Click += (_, _) => { if (_ready && _web.CoreWebView2.CanGoBack) _web.CoreWebView2.GoBack(); };
+        _forward.Click += (_, _) => { if (_ready && _web.CoreWebView2.CanGoForward) _web.CoreWebView2.GoForward(); };
+        _reload.Click += (_, _) => Reload();
+        _home.Click += (_, _) => NavigateHome();
+        rename.Click += (_, _) => RenameRequested?.Invoke(this, EventArgs.Empty);
+        remove.Click += (_, _) => RemoveRequested?.Invoke(this, EventArgs.Empty);
+
+        header.Controls.Add(_dotLabel);
+        header.Controls.Add(_nameLabel);
+        header.Controls.Add(_back);
+        header.Controls.Add(_forward);
+        header.Controls.Add(_reload);
+        header.Controls.Add(_home);
+        header.Controls.Add(rename);
+        header.Controls.Add(remove);
+        var avatar = HeaderButton("📷 頭像");
+        avatar.Click += async (_, _) => await CaptureAvatarAsync();
+        header.Controls.Add(avatar);
+
+        Controls.Add(_web);
+        Controls.Add(header);
+        Controls.Add(stripe);
+        RefreshHeader();
+        UpdateNavButtons();
+    }
+
+    private static Color Blend(Color a, Color b, float t) => ColorUtil.Blend(a, b, t);
+
+    private Button HeaderButton(string text)
+    {
+        Color brand = MainForm.BrandColorFor(Egg.Url) ?? ParseColor(Egg.Color);
+        var b = new EmbossedButton(brand)
+        {
+            Text = text,
+            AutoSize = true,
+            Height = 28,
+            Margin = new Padding(0),
+            Font = new Font("Microsoft JhengHei UI", 9f, FontStyle.Bold),
+        };
+        return b;
+    }
+
+    public void RefreshHeader()
+    {
+        _nameLabel.Text = Egg.Name;
+        _dotLabel.ForeColor = ParseColor(Egg.Color);
+    }
+
+    internal static Color ParseColor(string? hex)
+    {
+        try { return ColorTranslator.FromHtml(hex ?? "#F2994A"); }
+        catch { return Color.Orange; }
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (_runtimeMissing)
+        {
+            ShowPlaceholder("找不到 WebView2 Runtime。\n安裝微軟官方 Evergreen Runtime 後重開程式即可。");
+            return;
+        }
+        try
+        {
+            string userDataFolder = Path.Combine(_baseDir, "data", Egg.Id);
+            Directory.CreateDirectory(userDataFolder);
+            _environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+            await _web.EnsureCoreWebView2Async(_environment);
+            ConfigureCore(_web.CoreWebView2, isPopup: false);
+            _ready = true;
+            _web.CoreWebView2.Navigate(Egg.Url);
+        }
+        catch (Exception ex)
+        {
+            ShowPlaceholder("這個帳號初始化失敗，登入資料沒有被動到。\n\n" + ex.Message +
+                "\n\n可先確認 WebView2 Runtime 已安裝，或重開程式再試。");
+        }
+    }
+
+    private void ShowPlaceholder(string text)
+    {
+        var label = new Label
+        {
+            Dock = DockStyle.Fill,
+            Text = text,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Microsoft JhengHei UI", 11f),
+            Padding = new Padding(24),
+        };
+        Controls.Remove(_web);
+        Controls.Add(label);
+        label.BringToFront();
+    }
+
+    private void ConfigureCore(CoreWebView2 core, bool isPopup)
+    {
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.IsZoomControlEnabled = true;
+
+        core.NavigationStarting += (_, e) =>
+        {
+            // 格內只允許 http/https/about；其他 scheme 不在格內開。
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri))
+            {
+                if (uri.Scheme is not ("https" or "http" or "about"))
+                    e.Cancel = true;
+            }
+        };
+
+        core.NewWindowRequested += async (_, e) =>
+        {
+            e.Handled = true;
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
+
+            if (!LinkClassifier.IsLoginFlow(uri))
+            {
+                // 一般外部連結：用預設瀏覽器開，不污染這隻蛋的 profile。
+                if (uri.Scheme is "https" or "http")
+                    MainForm.OpenExternal(uri.ToString());
+                return;
+            }
+
+            // 登入流程：在同一隻蛋的 environment 內開彈窗，cookie 才會回到這隻蛋。
+            var deferral = e.GetDeferral();
+            try
+            {
+                var popup = new Form
+                {
+                    Text = Egg.Name + "－登入",
+                    Width = 560,
+                    Height = 760,
+                    StartPosition = FormStartPosition.CenterParent,
+                    Icon = EggIcon.Create(),
+                };
+                var popupWeb = new WebView2 { Dock = DockStyle.Fill };
+                popup.Controls.Add(popupWeb);
+                await popupWeb.EnsureCoreWebView2Async(_environment);
+                ConfigureCore(popupWeb.CoreWebView2, isPopup: true);
+                popupWeb.CoreWebView2.WindowCloseRequested += (_, _) =>
+                {
+                    try { popup.Close(); } catch { }
+                };
+                e.NewWindow = popupWeb.CoreWebView2;
+                popup.FormClosed += (_, _) => { try { popupWeb.Dispose(); } catch { } };
+                popup.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("登入彈窗開啟失敗，請再點一次登入。\n\n" + ex.Message,
+                    "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        };
+
+        core.PermissionRequested += (_, e) =>
+        {
+            string kind = e.PermissionKind switch
+            {
+                CoreWebView2PermissionKind.Microphone => "麥克風",
+                CoreWebView2PermissionKind.Camera => "攝影機",
+                CoreWebView2PermissionKind.Notifications => "通知",
+                _ => e.PermissionKind.ToString(),
+            };
+            if (e.PermissionKind is CoreWebView2PermissionKind.Microphone
+                or CoreWebView2PermissionKind.Camera
+                or CoreWebView2PermissionKind.Notifications)
+            {
+                var result = MessageBox.Show(
+                    $"「{Egg.Name}」的網頁要求使用{kind}，要允許嗎？",
+                    "權限請求", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                e.State = result == DialogResult.Yes
+                    ? CoreWebView2PermissionState.Allow
+                    : CoreWebView2PermissionState.Deny;
+            }
+            else
+            {
+                e.State = CoreWebView2PermissionState.Deny;
+            }
+            e.Handled = true;
+        };
+
+        if (!isPopup)
+        {
+            core.HistoryChanged += (_, _) => UpdateNavButtons();
+            core.NavigationCompleted += (_, _) => UpdateNavButtons();
+            core.ProcessFailed += (_, _) =>
+            {
+                var result = MessageBox.Show(
+                    $"「{Egg.Name}」的網頁程序出問題了，要重新整理這一格嗎？（登入資料不受影響）",
+                    "AI多視窗對話分屏器", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (result == DialogResult.Yes) Reload();
+            };
+        }
+    }
+
+    private void UpdateNavButtons()
+    {
+        bool canBack = false, canForward = false;
+        try
+        {
+            if (_ready && _web.CoreWebView2 != null)
+            {
+                canBack = _web.CoreWebView2.CanGoBack;
+                canForward = _web.CoreWebView2.CanGoForward;
+            }
+        }
+        catch { }
+        _back.Enabled = canBack;
+        _forward.Enabled = canForward;
+    }
+
+    public void Reload()
+    {
+        try { if (_ready) _web.CoreWebView2.Reload(); } catch { }
+    }
+
+    public void NavigateHome()
+    {
+        try { if (_ready) _web.CoreWebView2.Navigate(Egg.Url); } catch { }
+    }
+
+    /// <summary>擷取帳號頭像：定格畫面讓使用者選，成功後通知左欄更新。</summary>
+    public async Task CaptureAvatarAsync()
+    {
+        if (!_ready || _capturing) return;
+        _capturing = true;
+        try
+        {
+            string path = Path.Combine(_baseDir, "avatars", Egg.Id + ".png");
+            if (await AvatarCapture.RunAsync(FindForm(), _web.CoreWebView2, Egg.Name, path))
+                AvatarCaptured?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"擷取「{Egg.Name}」的頭像失敗：{ex.Message}\n\n也可以右鍵左欄小框，手動設定頭像。",
+                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { _capturing = false; }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _web.Dispose(); } catch { }
+        }
+        base.Dispose(disposing);
+    }
+}
+
+
+internal static class PresetDialog
+{
+    public static readonly (string Name, string Url)[] Presets =
+    {
+        ("Muse", "https://muse.ai"),
+        ("ChatGPT", "https://chatgpt.com"),
+        ("Claude", "https://claude.ai"),
+        ("Gemini", "https://gemini.google.com"),
+        ("Grok", "https://grok.com"),
+        ("DeepSeek", "https://chat.deepseek.com"),
+        ("Copilot", "https://copilot.microsoft.com"),
+        ("Perplexity", "https://www.perplexity.ai"),
+        ("Meta AI", "https://www.meta.ai"),
+        ("Kimi", "https://www.kimi.com"),
+        ("千問 Qwen", "https://chat.qwen.ai"),
+        ("豆包", "https://www.doubao.com"),
+        ("自訂網址…", ""),
+    };
+
+    public static (string Name, string Url)? Show(IWin32Window owner)
+    {
+        using var form = new Form
+        {
+            Text = "新增 AI",
+            Width = 360,
+            Height = 520,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            Font = new Font("Microsoft JhengHei UI", 11f),
+        };
+        var label = new Label
+        {
+            Text = "選一個 AI 服務加入左欄：",
+            Dock = DockStyle.Top,
+            Height = 34,
+            Padding = new Padding(14, 10, 0, 0),
+        };
+        var list = new ListBox { Dock = DockStyle.Fill, ItemHeight = 36 };
+        foreach (var p in Presets) list.Items.Add(p.Name);
+        list.SelectedIndex = 0;
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, Height = 52,
+            FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8),
+        };
+        var ok = new Button { Text = "加入", DialogResult = DialogResult.OK, Width = 90, Height = 34 };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 34 };
+        panel.Controls.Add(ok);
+        panel.Controls.Add(cancel);
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 4, 14, 4) };
+        host.Controls.Add(list);
+        form.Controls.Add(host);
+        form.Controls.Add(label);
+        form.Controls.Add(panel);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        list.DoubleClick += (_, _) => { form.DialogResult = DialogResult.OK; form.Close(); };
+        return form.ShowDialog(owner) == DialogResult.OK && list.SelectedIndex >= 0
+            ? Presets[list.SelectedIndex]
+            : null;
+    }
+}
+
+internal static class InputDialog
+{
+    public static string? Show(IWin32Window owner, string title, string prompt, string initial)
+    {
+        using var form = new Form
+        {
+            Text = title,
+            Width = 380,
+            Height = 170,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            Font = new Font("Microsoft JhengHei UI", 10f),
+        };
+        var label = new Label { Text = prompt, Dock = DockStyle.Top, Height = 30, Padding = new Padding(12, 10, 12, 0) };
+        var box = new TextBox { Text = initial, Dock = DockStyle.Top, Margin = new Padding(12) };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
+        var ok = new Button { Text = "確定", DialogResult = DialogResult.OK, Width = 90, Height = 32 };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 32 };
+        panel.Controls.Add(ok);
+        panel.Controls.Add(cancel);
+        var boxHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 12, 4) };
+        boxHost.Controls.Add(box);
+        form.Controls.Add(boxHost);
+        form.Controls.Add(label);
+        form.Controls.Add(panel);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        box.SelectAll();
+        return form.ShowDialog(owner) == DialogResult.OK ? box.Text : null;
+    }
+}
+
+internal static class EggIcon
+{
+    /// <summary>藍色晶片＋不對襯電路線圖示（內嵌 app.ico）。</summary>
+    public static Icon Create()
+    {
+        using var stream = typeof(EggIcon).Assembly.GetManifestResourceStream("app.ico");
+        if (stream != null) return new Icon(stream);
+        return SystemIcons.Application;
+    }
+}
