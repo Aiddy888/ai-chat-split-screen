@@ -9,11 +9,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AISplitShell</AssemblyName>
     <RootNamespace>AISplitShell</RootNamespace>
-    <Version>0.7.5</Version>
-    <FileVersion>0.7.5.0</FileVersion>
+    <Version>0.7.6</Version>
+    <FileVersion>0.7.6.0</FileVersion>
     <Product>AI多視窗對話分屏器</Product>
     <Description>一窗分屏同時看好幾隻 Muse 蛋的極簡殼</Description>
-    <ApplicationIcon>egg.ico</ApplicationIcon>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- 供應鏈檢查：還原時稽核已知漏洞 -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
