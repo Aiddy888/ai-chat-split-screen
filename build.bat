@@ -6,9 +6,9 @@ set DOTNET_CLI_TELEMETRY_OPTOUT=1
 set DOTNET_NOLOGO=1
 cd /d %~dp0
 dotnet --version || (echo 找不到 dotnet，請先安裝 .NET 10 SDK & pause & exit /b 1)
-dotnet publish src\EggSplitShell.csproj -c Release -r win-x64 --self-contained true -o publish\win-x64
+dotnet publish src\AISplitShell.csproj -c Release -r win-x64 --self-contained true -o publish\win-x64
 if errorlevel 1 (echo 建置失敗 & pause & exit /b 1)
 copy /y README.md publish\win-x64\README-使用說明.md >nul
 echo.
-echo 建置完成：publish\win-x64\EggSplitShell.exe
+echo 建置完成：publish\win-x64\AISplitShell.exe
 pause
