@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.6
+// AI多視窗對話分屏器 v0.7.7
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -46,6 +46,17 @@ internal sealed class MainForm : Form
         Cursor = Cursors.SizeWE,
     };
     private readonly Panel _rail = new() { BackColor = Color.FromArgb(35, 32, 40), Visible = false };
+    // 左欄中段的帳號卡清單：帳號超過一屏（約 7 個以上）時靠這個卷軸捲動，
+    // 標題、「新增 AI」與版權列固定不動，隨時點得到。
+    private readonly Panel _railScroll = new()
+    {
+        BackColor = Color.FromArgb(35, 32, 40),
+        AutoScroll = true,
+    };
+    private Label? _railTitle;
+    private Label? _railFooter;
+    private RailCard? _railAddCard;
+    private int _railContentHeight;
     private bool _draggingSplitter;
     private bool _runtimeMissing;
 
@@ -71,6 +82,7 @@ internal sealed class MainForm : Form
         _container.Resize += (_, _) => ArrangePanes();
         _container.Controls.Add(_rail);
         _container.Controls.Add(_splitter);
+        BuildRailChrome();
         _splitter.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
@@ -269,6 +281,7 @@ internal sealed class MainForm : Form
         _settings.Eggs.Add(egg);
         SaveSettings();
         AddPane(egg, save: false);
+        ScrollRailToBottom();
     }
 
     private void AddPane(EggConfig egg, bool save)
@@ -324,11 +337,10 @@ internal sealed class MainForm : Form
         return _panes[0];
     }
 
-    private void RebuildRail()
+    /// <summary>左欄固定件：標題、卷軸清單、「新增 AI」、版權列，只建一次。</summary>
+    private void BuildRailChrome()
     {
-        _rail.SuspendLayout();
-        while (_rail.Controls.Count > 0) _rail.Controls[0].Dispose();
-        var title = new Label
+        _railTitle = new Label
         {
             Text = "AI 們",
             ForeColor = Color.FromArgb(245, 240, 235),
@@ -337,8 +349,52 @@ internal sealed class MainForm : Form
             Height = 42,
             Padding = new Padding(14, 10, 0, 0),
         };
-        _rail.Controls.Add(title);
-        int y = 50;
+        _railTitle.MouseWheel += RailMouseWheel;
+        _railAddCard = new RailCard("＋ 新增 AI", null, Color.FromArgb(150, 145, 160), false, isAdd: true)
+        {
+            Height = 72,
+        };
+        _railAddCard.Click += (_, _) => AddEgg();
+        _railAddCard.MouseWheel += RailMouseWheel;
+        _railFooter = new Label
+        {
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.7 · MIT License",
+            ForeColor = Color.FromArgb(140, 132, 155),
+            Font = new Font("Microsoft JhengHei UI", 8.5f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            AutoSize = false,
+            Height = 44,
+        };
+        _railFooter.MouseWheel += RailMouseWheel;
+        _rail.Controls.Add(_railTitle);
+        _rail.Controls.Add(_railScroll);
+        _rail.Controls.Add(_railAddCard);
+        _rail.Controls.Add(_railFooter);
+    }
+
+    /// <summary>滑鼠停在左欄卡片上滾輪時，捲動帳號清單（子控件不會自己把滾輪交給卷軸）。</summary>
+    private void RailMouseWheel(object? sender, MouseEventArgs e)
+    {
+        int max = _railContentHeight - _railScroll.ClientSize.Height;
+        if (max <= 0) return;
+        int current = -_railScroll.AutoScrollPosition.Y;
+        int next = Math.Clamp(current - e.Delta / 2, 0, max);
+        _railScroll.AutoScrollPosition = new Point(0, next);
+    }
+
+    private void ScrollRailToBottom()
+    {
+        int max = _railContentHeight - _railScroll.ClientSize.Height;
+        if (max > 0) _railScroll.AutoScrollPosition = new Point(0, max);
+    }
+
+    private void RebuildRail()
+    {
+        // 重建卡片（切換帳號、改名、換頭像）時保留捲動位置，不跳回最上面。
+        int scrollY = -_railScroll.AutoScrollPosition.Y;
+        _railScroll.SuspendLayout();
+        while (_railScroll.Controls.Count > 0) _railScroll.Controls[0].Dispose();
+        int y = 2;
         foreach (var pane in _panes)
         {
             bool selected = pane == SelectedPane();
@@ -390,29 +446,16 @@ internal sealed class MainForm : Form
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("移除這個 AI", null, (_, _) => RemovePane(pane));
             card.ContextMenuStrip = menu;
-            _rail.Controls.Add(card);
-            y += 116;
+            card.MouseWheel += RailMouseWheel;
+            _railScroll.Controls.Add(card);
+            y += 108;
         }
-        var addCard = new RailCard("＋ 新增 AI", null, Color.FromArgb(150, 145, 160), false, isAdd: true)
-        {
-            Top = y + 2,
-            Height = 72,
-        };
-        addCard.Click += (_, _) => AddEgg();
-        _rail.Controls.Add(addCard);
-        var footer = new Label
-        {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.6 · MIT License",
-            ForeColor = Color.FromArgb(140, 132, 155),
-            Font = new Font("Microsoft JhengHei UI", 8.5f),
-            TextAlign = ContentAlignment.MiddleCenter,
-            AutoSize = false,
-            Height = 44,
-            Tag = "footer",
-        };
-        _rail.Controls.Add(footer);
-        _rail.ResumeLayout();
-        SizeRailButtons();
+        _railContentHeight = _panes.Count == 0 ? 0 : y - 108 + 104 + 4;
+        _railScroll.ResumeLayout();
+        LayoutRail();
+        int max = _railContentHeight - _railScroll.ClientSize.Height;
+        if (max > 0)
+            _railScroll.AutoScrollPosition = new Point(0, Math.Clamp(scrollY, 0, max));
     }
 
     private string AvatarPath(EggConfig egg) =>
@@ -534,15 +577,34 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void SizeRailButtons()
+    /// <summary>左欄排版：標題固定上方、「新增 AI」與版權列固定下方，中段清單捲動。</summary>
+    private void LayoutRail()
     {
-        foreach (Control c in _rail.Controls)
+        if (_railTitle == null || _railFooter == null || _railAddCard == null) return;
+        int w = _rail.ClientSize.Width;
+        int h = _rail.ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        int scrollY = -_railScroll.AutoScrollPosition.Y;
+        _railTitle.SetBounds(12, 4, Math.Max(60, w - 24), 42);
+        int footerTop = Math.Max(0, h - _railFooter.Height - 10);
+        _railFooter.SetBounds(12, footerTop, Math.Max(60, w - 24), _railFooter.Height);
+        int addTop = Math.Max(0, footerTop - _railAddCard.Height - 8);
+        _railAddCard.SetBounds(12, addTop, Math.Max(60, w - 24), _railAddCard.Height);
+        int scrollTop = 50;
+        int scrollHeight = Math.Max(0, addTop - 8 - scrollTop);
+        _railScroll.SetBounds(0, scrollTop, w, scrollHeight);
+        // 內容超過一屏才預留卷軸寬度，卡片不被卷軸壓住、也不出現橫向卷軸。
+        bool needScroll = _railContentHeight > scrollHeight;
+        int reserve = needScroll ? SystemInformation.VerticalScrollBarWidth : 0;
+        foreach (Control c in _railScroll.Controls)
         {
             c.Left = 12;
-            c.Width = Math.Max(60, _rail.ClientSize.Width - 24);
-            if (c.Tag as string == "footer")
-                c.Top = Math.Max(0, _rail.ClientSize.Height - c.Height - 10);
+            c.Width = Math.Max(60, w - 24 - reserve);
         }
+        _railScroll.AutoScrollMinSize = new Size(0, _railContentHeight);
+        int max = _railContentHeight - scrollHeight;
+        if (max > 0 && scrollY > 0)
+            _railScroll.AutoScrollPosition = new Point(0, Math.Clamp(scrollY, 0, max));
     }
 
     private void ArrangePanes()
@@ -555,8 +617,8 @@ internal sealed class MainForm : Form
             int railW = Math.Clamp(_settings.SidebarWidth, Math.Min(200, Math.Max(120, sw - 320)), Math.Max(120, sw - 320));
             _rail.Visible = true;
             _rail.SetBounds(0, 0, railW, sh);
-            if (_rail.Controls.Count != _panes.Count + 3) RebuildRail();
-            SizeRailButtons();
+            if (_railScroll.Controls.Count != _panes.Count) RebuildRail();
+            else LayoutRail();
             var selected = SelectedPane();
             foreach (var pane in _panes)
             {
@@ -611,7 +673,7 @@ internal sealed class MainForm : Form
         };
         var label = new Label
         {
-            Text = "AI多視窗對話分屏器 v0.7.6\n\n" +
+            Text = "AI多視窗對話分屏器 v0.7.7\n\n" +
                    "© 2026 黑色曼陀羅＆星の喵\n\n" +
                    "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
                    "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
@@ -645,7 +707,7 @@ internal sealed class MainForm : Form
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.6\n\n" +
+            "AI多視窗對話分屏器 v0.7.7\n\n" +
             "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
             $"設定檔：{_settingsPath}\n" +
             $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
@@ -933,7 +995,13 @@ internal sealed class EggPane : Panel
         {
             string userDataFolder = Path.Combine(_baseDir, "data", Egg.Id);
             Directory.CreateDirectory(userDataFolder);
-            _environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+            // 右側對話框卷軸：用微軟官方 Fluent 覆蓋式卷軸（滑鼠移過去會變粗可拖），
+            // 不注入任何腳本到網頁裡。若某網站自己用 CSS 把卷軸藏起來，這裡也救不回來。
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                ScrollBarStyle = CoreWebView2ScrollbarStyle.FluentOverlay,
+            };
+            _environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
             await _web.EnsureCoreWebView2Async(_environment);
             ConfigureCore(_web.CoreWebView2, isPopup: false);
             _ready = true;
