@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>AI多視窗對話分屏器</AssemblyName>
+    <RootNamespace>EggSplitShell</RootNamespace>
+    <Version>0.7.3</Version>
+    <FileVersion>0.7.3.0</FileVersion>
+    <Product>AI多視窗對話分屏器</Product>
+    <Description>一窗分屏同時看好幾隻 Muse 蛋的極簡殼</Description>
+    <ApplicationIcon>egg.ico</ApplicationIcon>
+    <!-- 供應鏈檢查：還原時稽核已知漏洞 -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- 我們是 WinForms，不需要 WebView2 套件附帶的 WPF 組件（會引發 WindowsBase 版本衝突警告） -->
+  <Target Name="RemoveWpfWebView2" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <!-- 唯一第三方套件：微軟官方 WebView2 SDK，鎖定版本 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="assets\brands\muse.png" LogicalName="brand-muse.png" />
+    <EmbeddedResource Include="assets\brands\chatgpt.png" LogicalName="brand-chatgpt.png" />
+    <EmbeddedResource Include="assets\brands\claude.png" LogicalName="brand-claude.png" />
+    <EmbeddedResource Include="assets\brands\gemini.png" LogicalName="brand-gemini.png" />
+    <EmbeddedResource Include="assets\brands\grok.png" LogicalName="brand-grok.png" />
+    <EmbeddedResource Include="assets\brands\deepseek.png" LogicalName="brand-deepseek.png" />
+    <EmbeddedResource Include="assets\brands\copilot.png" LogicalName="brand-copilot.png" />
+    <EmbeddedResource Include="assets\brands\perplexity.png" LogicalName="brand-perplexity.png" />
+    <EmbeddedResource Include="assets\brands\metaai.png" LogicalName="brand-metaai.png" />
+    <EmbeddedResource Include="assets\brands\kimi.png" LogicalName="brand-kimi.png" />
+    <EmbeddedResource Include="assets\brands\qwen.png" LogicalName="brand-qwen.png" />
+    <EmbeddedResource Include="assets\brands\doubao.png" LogicalName="brand-doubao.png" />
+    <None Include="eggs.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
