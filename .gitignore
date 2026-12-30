@@ -1,0 +1,10 @@
+publish/
+**/bin/
+**/obj/
+data/
+avatars/
+eggs.json.corrupt-*
+*.user
+settings.json
+settings.json.corrupt-*
+eggs.json
