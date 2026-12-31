@@ -1,4 +1,4 @@
-// 蛋蛋分屏殼 - 純邏輯核心（不依賴 WinForms，可獨立測試）
+// AI多視窗對話分屏器 - 純邏輯核心（不依賴 WinForms，可獨立測試）
 // 只做：設定讀寫、版型計算、配色與 id 產生。不碰網路、不碰 cookie。
 using System;
 using System.Collections.Generic;
@@ -29,13 +29,15 @@ public sealed class AppSettings
     [JsonPropertyName("splitRatio")] public double SplitRatio { get; set; } = 0.5;
     [JsonPropertyName("sidebarWidth")] public int SidebarWidth { get; set; } = 250;
     [JsonPropertyName("selectedEggId")] public string SelectedEggId { get; set; } = "";
+    /// <summary>介面語言："auto"（跟隨系統）/ "zh-TW" / "en" / "ja"。舊設定檔沒有這欄位時預設 auto。</summary>
+    [JsonPropertyName("language")] public string Language { get; set; } = "auto";
 
     public static AppSettings CreateDefault() => new()
     {
         Eggs = new List<EggConfig>
         {
-            new() { Id = "muse-1", Name = "Muse 一號", Color = "#F2994A", Url = "https://muse.ai" },
-            new() { Id = "muse-2", Name = "Muse 二號", Color = "#9AA5B1", Url = "https://muse.ai" },
+            new() { Id = "muse-1", Name = L.Get("default.egg1"), Color = "#F2994A", Url = "https://muse.ai" },
+            new() { Id = "muse-2", Name = L.Get("default.egg2"), Color = "#9AA5B1", Url = "https://muse.ai" },
         },
         Layout = "sidebar",
         SidebarDefaultApplied = true,
@@ -60,7 +62,7 @@ public static class SettingsStore
             string text = File.ReadAllText(path);
             var settings = JsonSerializer.Deserialize<AppSettings>(text, JsonOptions);
             if (settings == null || settings.Eggs == null || settings.Eggs.Count == 0)
-                throw new InvalidDataException("eggs 清單是空的");
+                throw new InvalidDataException(L.Get("core.eggsEmpty"));
             // 基本消毒：id 只允許英數字、-、_，避免路徑穿越；缺漏欄位補預設。
             var seen = new HashSet<string>();
             foreach (var egg in settings.Eggs)
@@ -88,6 +90,8 @@ public static class SettingsStore
             settings.SplitRatio = Math.Clamp(settings.SplitRatio, 0.15, 0.85);
             settings.SidebarWidth = Math.Clamp(settings.SidebarWidth, 200, 420);
             settings.SelectedEggId = SanitizeId(settings.SelectedEggId);
+            if (settings.Language is not ("auto" or "zh-TW" or "en" or "ja"))
+                settings.Language = "auto";
             return settings;
         }
         catch (Exception ex)
@@ -134,9 +138,9 @@ public static class EggIdentity
 {
     private static readonly string[] Palette =
     {
-        "#F2994A", // 橘（蛋蛋）
-        "#9AA5B1", // 銀灰（玩蛋）
-        "#8B5E34", // 滷蛋棕
+        "#F2994A", // 橘
+        "#9AA5B1", // 銀灰
+        "#8B5E34", // 棕
         "#56CCF2", // 天藍
         "#BB6BD9", // 紫
         "#27AE60", // 綠
