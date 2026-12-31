@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.8
+// AI多視窗對話分屏器 v0.7.9
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -359,7 +359,7 @@ internal sealed class MainForm : Form
         _railAddCard.MouseWheel += RailMouseWheel;
         _railFooter = new Label
         {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.8 · MIT License",
+            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.9 · MIT License",
             ForeColor = Color.FromArgb(140, 132, 155),
             Font = new Font("Microsoft JhengHei UI", 8.5f),
             TextAlign = ContentAlignment.MiddleCenter,
@@ -690,7 +690,7 @@ internal sealed class MainForm : Form
         };
         var label = new Label
         {
-            Text = "AI多視窗對話分屏器 v0.7.8\n\n" +
+            Text = "AI多視窗對話分屏器 v0.7.9\n\n" +
                    "© 2026 黑色曼陀羅＆星の喵\n\n" +
                    "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
                    "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
@@ -724,7 +724,7 @@ internal sealed class MainForm : Form
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.8\n\n" +
+            "AI多視窗對話分屏器 v0.7.9\n\n" +
             "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
             $"設定檔：{_settingsPath}\n" +
             $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
@@ -1283,22 +1283,24 @@ internal static class InputDialog
         using var form = new Form
         {
             Text = title,
-            Width = 380,
-            Height = 170,
+            ClientSize = new Size(440, 200),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
             MinimizeBox = false,
-            Font = new Font("Microsoft JhengHei UI", 10f),
+            Font = new Font("Microsoft JhengHei UI", 11f),
+            // 高 DPI 螢幕上整窗依 DPI 放大，不然標籤與輸入框會被壓扁切字（v0.7.8 實測）。
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96f, 96f),
         };
-        var label = new Label { Text = prompt, Dock = DockStyle.Top, Height = 30, Padding = new Padding(12, 10, 12, 0) };
-        var box = new TextBox { Text = initial, Dock = DockStyle.Top, Margin = new Padding(12) };
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
-        var ok = new Button { Text = "確定", DialogResult = DialogResult.OK, Width = 90, Height = 32 };
-        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 32 };
+        var label = new Label { Text = prompt, Dock = DockStyle.Top, Height = 40, Padding = new Padding(14, 12, 14, 0) };
+        var box = new TextBox { Text = initial, Dock = DockStyle.Top, Height = 36, Font = new Font("Microsoft JhengHei UI", 12f) };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10) };
+        var ok = new Button { Text = "確定", DialogResult = DialogResult.OK, Width = 100, Height = 38 };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 100, Height = 38 };
         panel.Controls.Add(ok);
         panel.Controls.Add(cancel);
-        var boxHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 4, 12, 4) };
+        var boxHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 6, 14, 6) };
         boxHost.Controls.Add(box);
         form.Controls.Add(boxHost);
         form.Controls.Add(label);
