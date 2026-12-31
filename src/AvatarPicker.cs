@@ -199,7 +199,7 @@ internal sealed class AvatarPickerForm : Form
     private readonly int _defaultSize;
     private readonly Canvas _canvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(30, 30, 34) };
     private readonly Canvas _preview = new() { Width = 180, Height = 180 };
-    private readonly Button _ok = new() { Text = "使用這個頭像", Width = 180, Height = 40, Enabled = false, DialogResult = DialogResult.OK };
+    private readonly Button _ok = new() { Text = L.Get("avatarPicker.use"), Width = 180, Height = 40, Enabled = false, DialogResult = DialogResult.OK };
     private Point? _dragStart;
     private bool _dragged;
 
@@ -215,7 +215,7 @@ internal sealed class AvatarPickerForm : Form
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = $"擷取「{name}」的帳號頭像";
+        Text = L.Format("avatarPicker.title", name);
         ClientSize = new Size(1100, 700);
         MinimumSize = new Size(700, 480);
         StartPosition = FormStartPosition.CenterParent;
@@ -233,10 +233,9 @@ internal sealed class AvatarPickerForm : Form
         {
             AutoSize = true,
             MaximumSize = new Size(184, 0),
-            Text = "點橘色框，或在頭像上拖拉框選。\n滾輪可微調大小，方向鍵可微調位置。\n\n" +
-                   "畫面上看不到頭像？先按取消，在網頁上打開帳號選單或側欄，再擷取一次。",
+            Text = L.Get("avatarPicker.hint"),
         };
-        var cancel = new Button { Text = "取消", Width = 180, Height = 34, DialogResult = DialogResult.Cancel };
+        var cancel = new Button { Text = L.Get("common.cancel"), Width = 180, Height = 34, DialogResult = DialogResult.Cancel };
         side.Controls.Add(_preview);
         side.Controls.Add(_ok);
         side.Controls.Add(cancel);
