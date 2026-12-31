@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Core.cs" Link="Core.cs" />
+    <Compile Include="../src/Strings.cs" Link="Strings.cs" />
   </ItemGroup>
 </Project>
