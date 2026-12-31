@@ -1,6 +1,6 @@
 # AI Multi-Window Chat Splitter v0.8.0
 
-[繁體中文](README.md) | English
+[繁體中文](README.md) | English | [日本語](README.ja.md)
 
 Split one window to watch multiple AI chat accounts at the same time.
 It does not move conversations or hand over any memory — purely multiple accounts in one window, with no cross-contamination, no need to open extra browsers, and no logging in and out to switch accounts.
