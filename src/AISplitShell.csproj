@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AISplitShell</AssemblyName>
     <RootNamespace>AISplitShell</RootNamespace>
-    <Version>0.7.8</Version>
-    <FileVersion>0.7.8.0</FileVersion>
+    <Version>0.7.9</Version>
+    <FileVersion>0.7.9.0</FileVersion>
     <Product>AI多視窗對話分屏器</Product>
     <Description>一窗分屏同時看好幾隻 Muse 蛋的極簡殼</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
