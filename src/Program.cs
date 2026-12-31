@@ -1,4 +1,4 @@
-// AI多視窗對話分屏器 v0.7.9
+// AI多視窗對話分屏器 v0.8.0
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
 // 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
@@ -6,6 +6,7 @@
 //           遙測、自動更新、開機自啟、雲端同步。
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -18,15 +19,18 @@ namespace AISplitShell;
 
 internal static class Program
 {
+    internal const string AppVersion = "0.8.0";
+
     [STAThread]
     private static void Main()
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        L.SetLanguage("auto");
         Application.ThreadException += (_, e) =>
-            MessageBox.Show("發生未預期的錯誤，程式會繼續跑。\n\n" + e.Exception.Message,
-                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(L.Format("error.unexpected", e.Exception.Message),
+                L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Application.Run(new MainForm());
     }
 }
@@ -38,7 +42,9 @@ internal sealed class MainForm : Form
     private readonly AppSettings _settings;
     private readonly Panel _container = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(45, 45, 48) };
     private readonly List<EggPane> _panes = new();
-    private readonly ComboBox _layoutBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private ComboBox _layoutBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
+    private readonly ToolStrip _toolbar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3) };
+    private bool _buildingToolbar;
     private readonly Panel _splitter = new()
     {
         Width = 8,
@@ -68,17 +74,20 @@ internal sealed class MainForm : Form
         {
             try { File.Copy(legacy, _settingsPath); } catch { }
         }
+        // 先用系統語言，讓第一次啟動的預設帳號名跟著系統；讀完設定再套用使用者選的語言。
+        L.SetLanguage("auto");
         _settings = SettingsStore.Load(_settingsPath, out string? loadError);
+        L.SetLanguage(_settings.Language);
 
-        Text = "AI多視窗對話分屏器";
+        Text = L.Get("app.title");
         Font = new Font("Microsoft JhengHei UI", 9.5f);
         MinimumSize = new Size(720, 480);
         Icon = EggIcon.Create();
         RestoreWindowBounds();
 
-        var toolbar = BuildToolbar();
+        BuildToolbarItems();
         Controls.Add(_container);
-        Controls.Add(toolbar);
+        Controls.Add(_toolbar);
         _container.Resize += (_, _) => ArrangePanes();
         _container.Controls.Add(_rail);
         _container.Controls.Add(_splitter);
@@ -136,28 +145,37 @@ internal sealed class MainForm : Form
         {
             if (loadError != null)
                 MessageBox.Show(
-                    "設定檔讀取失敗，已改用預設兩個 Muse，原檔已備份成 settings.json.corrupt-*。\n\n原因：" + loadError,
-                    "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    L.Format("settings.loadFailed", loadError),
+                    L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             if (_runtimeMissing)
             {
                 var result = MessageBox.Show(
-                    "這台電腦找不到 Microsoft Edge WebView2 Runtime，分屏殼需要它才能顯示 Muse。\n\n" +
-                    "Windows 11 與多數 Windows 10 已內建；若沒有，請到微軟官方頁面下載 Evergreen Bootstrapper 安裝後再開一次。\n\n" +
-                    "要現在用預設瀏覽器開啟官方下載頁嗎？",
-                    "缺少 WebView2 Runtime", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    L.Get("runtime.missing.body"),
+                    L.Get("runtime.missing.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (result == DialogResult.Yes)
                     OpenExternal("https://developer.microsoft.com/microsoft-edge/webview2/");
             }
         };
     }
 
-    private ToolStrip BuildToolbar()
+    /// <summary>（重）建工具列項目；切換語言時整排重建，文字即時生效。</summary>
+    private void BuildToolbarItems()
     {
-        var strip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3) };
-        strip.Items.Add(new ToolStripLabel("AI多視窗對話分屏器") { Font = new Font(Font, FontStyle.Bold) });
-        strip.Items.Add(new ToolStripSeparator());
-        strip.Items.Add(new ToolStripLabel("版型"));
-        _layoutBox.Items.AddRange(new object[] { "自動", "左右", "上下", "格狀", "側欄" });
+        _buildingToolbar = true;
+        var oldItems = new List<ToolStripItem>();
+        foreach (ToolStripItem item in _toolbar.Items) oldItems.Add(item);
+        _toolbar.Items.Clear();
+        foreach (var item in oldItems) item.Dispose();
+
+        _toolbar.Items.Add(new ToolStripLabel(L.Get("app.title")) { Font = new Font(Font, FontStyle.Bold) });
+        _toolbar.Items.Add(new ToolStripSeparator());
+        _toolbar.Items.Add(new ToolStripLabel(L.Get("toolbar.layout")));
+        _layoutBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
+        _layoutBox.Items.AddRange(new object[]
+        {
+            L.Get("layout.auto"), L.Get("layout.columns"), L.Get("layout.rows"),
+            L.Get("layout.grid"), L.Get("layout.sidebar"),
+        });
         _layoutBox.SelectedIndex = _settings.Layout switch
         {
             "columns" => 1,
@@ -168,6 +186,7 @@ internal sealed class MainForm : Form
         };
         _layoutBox.SelectedIndexChanged += (_, _) =>
         {
+            if (_buildingToolbar) return;
             _settings.Layout = _layoutBox.SelectedIndex switch
             {
                 1 => "columns",
@@ -179,19 +198,62 @@ internal sealed class MainForm : Form
             SaveSettings();
             ArrangePanes();
         };
-        strip.Items.Add(new ToolStripControlHost(_layoutBox));
+        _toolbar.Items.Add(new ToolStripControlHost(_layoutBox));
 
-        var refreshAll = new ToolStripButton("⟳ 重新整理全部");
+        var refreshAll = new ToolStripButton(L.Get("toolbar.refreshAll"));
         refreshAll.Click += (_, _) => { foreach (var p in _panes) p.Reload(); };
-        strip.Items.Add(refreshAll);
+        _toolbar.Items.Add(refreshAll);
 
-        var about = new ToolStripButton("說明");
-        about.Click += (_, _) => ShowAbout();
-        var copyright = new ToolStripButton("關於");
-        copyright.Click += (_, _) => ShowCopyright();
-        strip.Items.Add(about);
-        strip.Items.Add(copyright);
-        return strip;
+        var language = new ToolStripDropDownButton(L.Get("toolbar.language"));
+        foreach (var (value, label) in new[]
+        {
+            ("auto", L.Get("language.auto")),
+            ("zh-TW", "繁體中文"),
+            ("en", "English"),
+            ("ja", "日本語"),
+        })
+        {
+            var item = new ToolStripMenuItem(label)
+            {
+                Checked = _settings.Language == value,
+                CheckOnClick = false,
+            };
+            string chosen = value;
+            // 延後套用：不要在選單項目自己的 Click 裡重建工具列把它 Dispose 掉。
+            item.Click += (_, _) => BeginInvoke(() => ApplyLanguage(chosen));
+            language.DropDownItems.Add(item);
+        }
+        _toolbar.Items.Add(language);
+
+        var help = new ToolStripButton(L.Get("toolbar.help"));
+        help.Click += (_, _) => ShowAbout();
+        var about = new ToolStripButton(L.Get("toolbar.about"));
+        about.Click += (_, _) => ShowCopyright();
+        _toolbar.Items.Add(help);
+        _toolbar.Items.Add(about);
+        _buildingToolbar = false;
+    }
+
+    /// <summary>切換介面語言並即時重建工具列、左欄與各格工作列，不用重開程式。</summary>
+    private void ApplyLanguage(string value)
+    {
+        _settings.Language = value;
+        L.SetLanguage(value);
+        SaveSettings();
+        Text = L.Get("app.title");
+        BuildToolbarItems();
+        RefreshRailChromeText();
+        RebuildRail();
+        foreach (var pane in _panes) pane.RefreshLanguage();
+        ArrangePanes();
+    }
+
+    private void RefreshRailChromeText()
+    {
+        if (_railTitle != null) _railTitle.Text = L.Get("rail.title");
+        if (_railAddCard != null) _railAddCard.DisplayName = L.Get("rail.add");
+        if (_railFooter != null)
+            _railFooter.Text = L.Format("rail.footer", L.Get("app.title"), Program.AppVersion);
     }
 
     private void RestoreWindowBounds()
@@ -241,8 +303,8 @@ internal sealed class MainForm : Form
         try { SettingsStore.Save(_settingsPath, _settings); }
         catch (Exception ex)
         {
-            MessageBox.Show("設定存檔失敗（settings.json），這次的變更重開後可能不見。\n\n" + ex.Message,
-                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(L.Format("settings.saveFailed", ex.Message),
+                L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -254,10 +316,10 @@ internal sealed class MainForm : Form
         string url = preset.Value.Url;
         if (url.Length == 0)
         {
-            string? customName = InputDialog.Show(this, "新增 AI", "這個 AI 叫什麼名字？", "");
+            string? customName = InputDialog.Show(this, L.Get("add.title"), L.Get("add.customNamePrompt"), "");
             if (string.IsNullOrWhiteSpace(customName)) return;
             name = customName.Trim();
-            string? customUrl = InputDialog.Show(this, "新增 AI", "要開的網址：", "https://");
+            string? customUrl = InputDialog.Show(this, L.Get("add.title"), L.Get("add.customUrlPrompt"), "https://");
             if (string.IsNullOrWhiteSpace(customUrl) || customUrl.Trim() == "https://") return;
             url = customUrl.Trim();
             if (!url.StartsWith("https://") && !url.StartsWith("http://"))
@@ -265,8 +327,8 @@ internal sealed class MainForm : Form
         }
         else
         {
-            string? renamed = InputDialog.Show(this, "新增 AI",
-                "名字（可改成你的叫法，例如自己的叫法）：", name);
+            string? renamed = InputDialog.Show(this, L.Get("add.title"),
+                L.Get("add.namePrompt"), name);
             if (renamed == null) return;
             if (!string.IsNullOrWhiteSpace(renamed)) name = renamed.Trim();
         }
@@ -290,7 +352,7 @@ internal sealed class MainForm : Form
         var pane = new EggPane(egg, _baseDir, _runtimeMissing);
         pane.RenameRequested += (_, _) =>
         {
-            string? name = InputDialog.Show(this, "改名", "新的名字：", egg.Name);
+            string? name = InputDialog.Show(this, L.Get("rename.title"), L.Get("rename.prompt"), egg.Name);
             if (string.IsNullOrWhiteSpace(name)) return;
             egg.Name = name.Trim();
             pane.RefreshHeader();
@@ -310,17 +372,14 @@ internal sealed class MainForm : Form
     {
         if (_panes.Count <= 1)
         {
-            MessageBox.Show("至少要留一個 AI。想換帳號的話，在格子裡登出再登入即可。",
-                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(L.Get("remove.lastOne"),
+                L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         string dataPath = Path.Combine(_baseDir, "data", pane.Egg.Id);
         var result = MessageBox.Show(
-            $"確定要把「{pane.Egg.Name}」從分屏移除嗎？\n\n" +
-            "只會移除設定與格子，不會刪除登入資料。\n" +
-            $"登入資料保留在：\n{dataPath}\n\n" +
-            "想徹底登出／清掉這個帳號，請關閉程式後自己手動刪除上面那個資料夾。",
-            "移除 AI", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            L.Format("remove.confirm", pane.Egg.Name, dataPath),
+            L.Get("remove.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (result != DialogResult.Yes) return;
 
         _panes.Remove(pane);
@@ -343,7 +402,7 @@ internal sealed class MainForm : Form
     {
         _railTitle = new Label
         {
-            Text = "AI 們",
+            Text = L.Get("rail.title"),
             ForeColor = Color.FromArgb(245, 240, 235),
             Font = new Font("Microsoft JhengHei UI", 14f, FontStyle.Bold),
             AutoSize = false,
@@ -351,7 +410,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(14, 10, 0, 0),
         };
         _railTitle.MouseWheel += RailMouseWheel;
-        _railAddCard = new RailCard("＋ 新增 AI", null, Color.FromArgb(150, 145, 160), false, isAdd: true)
+        _railAddCard = new RailCard(L.Get("rail.add"), null, Color.FromArgb(150, 145, 160), false, isAdd: true)
         {
             Height = 72,
         };
@@ -359,7 +418,7 @@ internal sealed class MainForm : Form
         _railAddCard.MouseWheel += RailMouseWheel;
         _railFooter = new Label
         {
-            Text = "© 2026 黑色曼陀羅＆星の喵\nAI多視窗對話分屏器 v0.7.9 · MIT License",
+            Text = L.Format("rail.footer", L.Get("app.title"), Program.AppVersion),
             ForeColor = Color.FromArgb(140, 132, 155),
             Font = new Font("Microsoft JhengHei UI", 8.5f),
             TextAlign = ContentAlignment.MiddleCenter,
@@ -427,7 +486,7 @@ internal sealed class MainForm : Form
                 });
             };
             var menu = new ContextMenuStrip();
-            menu.Items.Add("擷取帳號頭像…", null, async (_, _) =>
+            menu.Items.Add(L.Get("menu.captureAvatar"), null, async (_, _) =>
             {
                 // 網頁要先顯示出來才截得到圖，所以先切到這一格。
                 _settings.SelectedEggId = pane.Egg.Id;
@@ -437,11 +496,11 @@ internal sealed class MainForm : Form
                 await Task.Delay(400);
                 await pane.CaptureAvatarAsync();
             });
-            menu.Items.Add("手動設定頭像…", null, (_, _) => SetAvatar(pane));
-            menu.Items.Add("設定網址…", null, (_, _) =>
+            menu.Items.Add(L.Get("menu.manualAvatar"), null, (_, _) => SetAvatar(pane));
+            menu.Items.Add(L.Get("menu.setUrl"), null, (_, _) =>
             {
-                string? url = InputDialog.Show(this, "設定網址",
-                    "這個 AI 要開的網址（例如 https://grok.com）：", pane.Egg.Url);
+                string? url = InputDialog.Show(this, L.Get("setUrl.title"),
+                    L.Get("setUrl.prompt"), pane.Egg.Url);
                 if (string.IsNullOrWhiteSpace(url)) return;
                 if (!url.StartsWith("https://") && !url.StartsWith("http://"))
                     url = "https://" + url.Trim();
@@ -449,9 +508,9 @@ internal sealed class MainForm : Form
                 SaveSettings();
                 pane.NavigateHome();
             });
-            menu.Items.Add("改名…", null, (_, _) =>
+            menu.Items.Add(L.Get("menu.rename"), null, (_, _) =>
             {
-                string? name = InputDialog.Show(this, "改名", "新的名字：", pane.Egg.Name);
+                string? name = InputDialog.Show(this, L.Get("rename.title"), L.Get("rename.prompt"), pane.Egg.Name);
                 if (string.IsNullOrWhiteSpace(name)) return;
                 pane.Egg.Name = name.Trim();
                 pane.RefreshHeader();
@@ -459,7 +518,7 @@ internal sealed class MainForm : Form
                 RebuildRail();
             });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("移除這個 AI", null, (_, _) => RemovePane(pane));
+            menu.Items.Add(L.Get("menu.remove"), null, (_, _) => RemovePane(pane));
             card.ContextMenuStrip = menu;
             card.MouseWheel += RailMouseWheel;
             _railScroll.Controls.Add(card);
@@ -569,8 +628,8 @@ internal sealed class MainForm : Form
     {
         using var dlg = new OpenFileDialog
         {
-            Title = $"選「{pane.Egg.Name}」的頭像圖片",
-            Filter = "圖片檔|*.png;*.jpg;*.jpeg;*.bmp;*.gif",
+            Title = L.Format("avatar.chooseTitle", pane.Egg.Name),
+            Filter = L.Get("avatar.filter"),
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
@@ -588,7 +647,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show("頭像設定失敗：" + ex.Message, "AI多視窗對話分屏器",
+            MessageBox.Show(L.Format("avatar.setFailed", ex.Message), L.Get("app.title"),
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -679,9 +738,10 @@ internal sealed class MainForm : Form
     {
         using var form = new Form
         {
-            Text = "關於",
-            Width = 520,
-            Height = 330,
+            Text = L.Get("copyright.title"),
+            ClientSize = new Size(520, 330),
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96f, 96f),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -690,17 +750,12 @@ internal sealed class MainForm : Form
         };
         var label = new Label
         {
-            Text = "AI多視窗對話分屏器 v0.7.9\n\n" +
-                   "© 2026 黑色曼陀羅＆星の喵\n\n" +
-                   "本程式以 MIT License 授權釋出，可自由使用、複製、修改與散布，\n" +
-                   "惟須保留上述版權聲明與授權條款全文（見 LICENSE 檔）。\n\n" +
-                   "本程式不隸屬於任何 AI 公司；各服務名稱與商標圖像之權利屬其各自公司，\n" +
-                   "圖示僅供識別該服務之用。",
+            Text = L.Format("copyright.body", L.Get("app.title"), Program.AppVersion),
             Left = 20, Top = 16, Width = 470, Height = 170,
         };
         var link = new LinkLabel
         {
-            Text = "GitHub 發布頁面：github.com/Aiddy888/ai-chat-split-screen",
+            Text = L.Get("copyright.github"),
             Left = 20, Top = 196, Width = 470, Height = 24,
         };
         link.LinkClicked += (_, _) =>
@@ -712,7 +767,7 @@ internal sealed class MainForm : Form
             }
             catch { }
         };
-        var ok = new Button { Text = "確定", Left = 400, Top = 238, Width = 90, Height = 32,
+        var ok = new Button { Text = L.Get("common.ok"), Left = 400, Top = 238, Width = 90, Height = 32,
             DialogResult = DialogResult.OK };
         form.Controls.Add(label);
         form.Controls.Add(link);
@@ -724,16 +779,9 @@ internal sealed class MainForm : Form
     private void ShowAbout()
     {
         MessageBox.Show(
-            "AI多視窗對話分屏器 v0.7.9\n\n" +
-            "一窗分屏同時看好幾個 AI 對話帳號。每個帳號一個隔離的登入資料夾，互不串號。\n\n" +
-            $"設定檔：{_settingsPath}\n" +
-            $"登入資料：{Path.Combine(_baseDir, "data")}\\<帳號id>\\\n" +
-            "登出＝關閉程式後手動刪該帳號的 data 資料夾；移除帳號不會刪資料。\n\n" +
-            "安全邊界：本程式不讀 cookie、不存密碼、不自動核准、只在擷取頭像時執行定位腳本、\n" +
-            "不連任何伺服器、不自動更新、不開機自啟。\n" +
-            "登入彈窗在同一帳號的資料夾內開；一般外部連結用預設瀏覽器開。\n" +
-            "麥克風／攝影機／通知權限會先問你。",
-            "說明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            L.Format("help.body", L.Get("app.title"), Program.AppVersion,
+                _settingsPath, Path.Combine(_baseDir, "data")),
+            L.Get("help.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     internal static void OpenExternal(string url)
@@ -749,7 +797,14 @@ internal sealed class MainForm : Form
 
 internal sealed class RailCard : Panel
 {
-    private readonly string _name;
+    private string _name;
+    /// <summary>卡片顯示文字（切換語言時更新「新增 AI」卡）。</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string DisplayName
+    {
+        get => _name;
+        set { _name = value; Invalidate(); }
+    }
     private readonly Image? _avatar;
     private readonly Color _accent;
     private readonly bool _selected;
@@ -834,7 +889,7 @@ internal sealed class RailCard : Panel
         using (var font = new Font("Microsoft JhengHei UI", 14f, FontStyle.Bold))
         using (var brush = new SolidBrush(Color.White))
             g.DrawString(_name, font, brush, textX, Height / 2 - 30);
-        string status = _selected ? "● 使用中" : "點我切換";
+        string status = _selected ? L.Get("card.active") : L.Get("card.switch");
         using (var font = new Font("Microsoft JhengHei UI", 9.5f))
         using (var brush = new SolidBrush(_selected ? _accent : Color.FromArgb(165, 158, 178)))
             g.DrawString(status, font, brush, textX + 2, Height / 2 + 4);
@@ -923,6 +978,11 @@ internal sealed class EggPane : Panel
     private readonly Button _forward;
     private readonly Button _reload;
     private readonly Button _home;
+    private readonly Button _rename;
+    private readonly Button _remove;
+    private readonly Button _avatar;
+    private Label? _placeholder;
+    private Func<string>? _placeholderText;
     private CoreWebView2Environment? _environment;
     private bool _ready;
 
@@ -932,7 +992,7 @@ internal sealed class EggPane : Panel
         _back = HeaderButton("◀");
         _forward = HeaderButton("▶");
         _reload = HeaderButton("⟳");
-        _home = HeaderButton("⌂ 首頁");
+        _home = HeaderButton(L.Get("pane.home"));
         _baseDir = baseDir;
         _runtimeMissing = runtimeMissing;
         BackColor = Color.White;
@@ -948,8 +1008,10 @@ internal sealed class EggPane : Panel
         };
         var stripe = new Panel { Dock = DockStyle.Left, Width = 5, BackColor = MainForm.BrandColorFor(egg.Url) ?? ParseColor(egg.Color) };
 
-        var rename = HeaderButton("✎ 改名");
-        var remove = HeaderButton("✕ 移除");
+        _rename = HeaderButton(L.Get("pane.rename"));
+        _remove = HeaderButton(L.Get("pane.remove"));
+        var rename = _rename;
+        var remove = _remove;
         _back.Click += (_, _) => { if (_ready && _web.CoreWebView2.CanGoBack) _web.CoreWebView2.GoBack(); };
         _forward.Click += (_, _) => { if (_ready && _web.CoreWebView2.CanGoForward) _web.CoreWebView2.GoForward(); };
         _reload.Click += (_, _) => Reload();
@@ -965,7 +1027,8 @@ internal sealed class EggPane : Panel
         header.Controls.Add(_home);
         header.Controls.Add(rename);
         header.Controls.Add(remove);
-        var avatar = HeaderButton("📷 頭像");
+        _avatar = HeaderButton(L.Get("pane.avatar"));
+        var avatar = _avatar;
         avatar.Click += async (_, _) => await CaptureAvatarAsync();
         header.Controls.Add(avatar);
 
@@ -998,6 +1061,17 @@ internal sealed class EggPane : Panel
         _dotLabel.ForeColor = ParseColor(Egg.Color);
     }
 
+    /// <summary>切換語言時更新格子工作列與佔位訊息文字。</summary>
+    public void RefreshLanguage()
+    {
+        _home.Text = L.Get("pane.home");
+        _rename.Text = L.Get("pane.rename");
+        _remove.Text = L.Get("pane.remove");
+        _avatar.Text = L.Get("pane.avatar");
+        if (_placeholder != null && _placeholderText != null)
+            _placeholder.Text = _placeholderText();
+    }
+
     internal static Color ParseColor(string? hex)
     {
         try { return ColorTranslator.FromHtml(hex ?? "#F2994A"); }
@@ -1008,7 +1082,7 @@ internal sealed class EggPane : Panel
     {
         if (_runtimeMissing)
         {
-            ShowPlaceholder("找不到 WebView2 Runtime。\n安裝微軟官方 Evergreen Runtime 後重開程式即可。");
+            ShowPlaceholder(() => L.Get("pane.runtimeMissing"));
             return;
         }
         try
@@ -1029,21 +1103,23 @@ internal sealed class EggPane : Panel
         }
         catch (Exception ex)
         {
-            ShowPlaceholder("這個帳號初始化失敗，登入資料沒有被動到。\n\n" + ex.Message +
-                "\n\n可先確認 WebView2 Runtime 已安裝，或重開程式再試。");
+            string initError = ex.Message;
+            ShowPlaceholder(() => L.Format("pane.initFailed", initError));
         }
     }
 
-    private void ShowPlaceholder(string text)
+    private void ShowPlaceholder(Func<string> text)
     {
+        _placeholderText = text;
         var label = new Label
         {
             Dock = DockStyle.Fill,
-            Text = text,
+            Text = text(),
             TextAlign = ContentAlignment.MiddleCenter,
             Font = new Font("Microsoft JhengHei UI", 11f),
             Padding = new Padding(24),
         };
+        _placeholder = label;
         Controls.Remove(_web);
         Controls.Add(label);
         label.BringToFront();
@@ -1085,7 +1161,7 @@ internal sealed class EggPane : Panel
             {
                 var popup = new Form
                 {
-                    Text = Egg.Name + "－登入",
+                    Text = L.Format("popup.loginTitle", Egg.Name),
                     Width = 560,
                     Height = 760,
                     StartPosition = FormStartPosition.CenterParent,
@@ -1105,8 +1181,8 @@ internal sealed class EggPane : Panel
             }
             catch (Exception ex)
             {
-                MessageBox.Show("登入彈窗開啟失敗，請再點一次登入。\n\n" + ex.Message,
-                    "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(L.Format("popup.loginFailed", ex.Message),
+                    L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
@@ -1118,9 +1194,9 @@ internal sealed class EggPane : Panel
         {
             string kind = e.PermissionKind switch
             {
-                CoreWebView2PermissionKind.Microphone => "麥克風",
-                CoreWebView2PermissionKind.Camera => "攝影機",
-                CoreWebView2PermissionKind.Notifications => "通知",
+                CoreWebView2PermissionKind.Microphone => L.Get("permission.microphone"),
+                CoreWebView2PermissionKind.Camera => L.Get("permission.camera"),
+                CoreWebView2PermissionKind.Notifications => L.Get("permission.notifications"),
                 _ => e.PermissionKind.ToString(),
             };
             if (e.PermissionKind is CoreWebView2PermissionKind.Microphone
@@ -1128,8 +1204,8 @@ internal sealed class EggPane : Panel
                 or CoreWebView2PermissionKind.Notifications)
             {
                 var result = MessageBox.Show(
-                    $"「{Egg.Name}」的網頁要求使用{kind}，要允許嗎？",
-                    "權限請求", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    L.Format("permission.request", Egg.Name, kind),
+                    L.Get("permission.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 e.State = result == DialogResult.Yes
                     ? CoreWebView2PermissionState.Allow
                     : CoreWebView2PermissionState.Deny;
@@ -1148,8 +1224,8 @@ internal sealed class EggPane : Panel
             core.ProcessFailed += (_, _) =>
             {
                 var result = MessageBox.Show(
-                    $"「{Egg.Name}」的網頁程序出問題了，要重新整理這一格嗎？（登入資料不受影響）",
-                    "AI多視窗對話分屏器", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    L.Format("pane.processFailed", Egg.Name),
+                    L.Get("app.title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (result == DialogResult.Yes) Reload();
             };
         }
@@ -1194,8 +1270,8 @@ internal sealed class EggPane : Panel
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"擷取「{Egg.Name}」的頭像失敗：{ex.Message}\n\n也可以右鍵左欄小框，手動設定頭像。",
-                "AI多視窗對話分屏器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(L.Format("avatar.captureFailed", Egg.Name, ex.Message),
+                L.Get("app.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { _capturing = false; }
     }
@@ -1234,9 +1310,10 @@ internal static class PresetDialog
     {
         using var form = new Form
         {
-            Text = "新增 AI",
-            Width = 360,
-            Height = 520,
+            Text = L.Get("preset.title"),
+            ClientSize = new Size(360, 520),
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96f, 96f),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
@@ -1245,21 +1322,21 @@ internal static class PresetDialog
         };
         var label = new Label
         {
-            Text = "選一個 AI 服務加入左欄：",
+            Text = L.Get("preset.prompt"),
             Dock = DockStyle.Top,
             Height = 34,
             Padding = new Padding(14, 10, 0, 0),
         };
         var list = new ListBox { Dock = DockStyle.Fill, ItemHeight = 36 };
-        foreach (var p in Presets) list.Items.Add(p.Name);
+        foreach (var p in Presets) list.Items.Add(p.Url.Length == 0 ? L.Get("preset.custom") : p.Name);
         list.SelectedIndex = 0;
         var panel = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom, Height = 52,
             FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8),
         };
-        var ok = new Button { Text = "加入", DialogResult = DialogResult.OK, Width = 90, Height = 34 };
-        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 90, Height = 34 };
+        var ok = new Button { Text = L.Get("preset.add"), DialogResult = DialogResult.OK, Width = 90, Height = 34 };
+        var cancel = new Button { Text = L.Get("common.cancel"), DialogResult = DialogResult.Cancel, Width = 90, Height = 34 };
         panel.Controls.Add(ok);
         panel.Controls.Add(cancel);
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 4, 14, 4) };
@@ -1296,8 +1373,8 @@ internal static class InputDialog
         var label = new Label { Text = prompt, Dock = DockStyle.Top, Height = 40, Padding = new Padding(14, 12, 14, 0) };
         var box = new TextBox { Text = initial, Dock = DockStyle.Top, Height = 36, Font = new Font("Microsoft JhengHei UI", 12f) };
         var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(10) };
-        var ok = new Button { Text = "確定", DialogResult = DialogResult.OK, Width = 100, Height = 38 };
-        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Width = 100, Height = 38 };
+        var ok = new Button { Text = L.Get("common.ok"), DialogResult = DialogResult.OK, Width = 100, Height = 38 };
+        var cancel = new Button { Text = L.Get("common.cancel"), DialogResult = DialogResult.Cancel, Width = 100, Height = 38 };
         panel.Controls.Add(ok);
         panel.Controls.Add(cancel);
         var boxHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 6, 14, 6) };
