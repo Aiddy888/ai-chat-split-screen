@@ -69,5 +69,43 @@ Check(LinkClassifier.IsLoginFlow(new Uri("https://accounts.google.com/o/oauth2/a
 Check(!LinkClassifier.IsLoginFlow(new Uri("https://github.com/some/repo")), "github = 外部連結");
 Check(!LinkClassifier.IsLoginFlow(new Uri("https://www.google.com/search?q=x")), "google 搜尋 = 外部連結");
 
+
+// 多語言
+Check(L.Resolve("auto", "zh-TW") == "zh-TW", "auto + zh-TW 系統 = 繁中");
+Check(L.Resolve("auto", "zh-Hans-CN") == "zh-TW", "auto + zh 開頭 = 繁中");
+Check(L.Resolve("auto", "ja-JP") == "ja", "auto + ja 系統 = 日文");
+Check(L.Resolve("auto", "en-US") == "en", "auto + 其他系統 = 英文");
+Check(L.Resolve("auto", "") == "en", "auto + 空系統語言 = 英文");
+Check(L.Resolve("en", "zh-TW") == "en", "手動選英文不看系統");
+Check(L.Resolve("ja", "en-US") == "ja", "手動選日文不看系統");
+Check(L.Resolve("bogus", "ja-JP") == "ja", "未知設定值當 auto");
+var zhKeys = new HashSet<string>(L.KeysFor("zh-TW"));
+var enKeys = new HashSet<string>(L.KeysFor("en"));
+var jaKeys = new HashSet<string>(L.KeysFor("ja"));
+Check(zhKeys.Count > 50 && zhKeys.SetEquals(enKeys) && zhKeys.SetEquals(jaKeys),
+    "三語 key 完整性（" + zhKeys.Count + " 個 key 三邊一致）");
+bool allNonEmpty = true;
+foreach (string lang in new[] { "zh-TW", "en", "ja" })
+    foreach (string key in L.KeysFor(lang))
+        if (string.IsNullOrWhiteSpace(L.GetFor(lang, key))) allNonEmpty = false;
+Check(allNonEmpty, "三語每個 key 都有非空字串");
+Check(L.GetFor("en", "no.such.key") == "no.such.key", "缺 key fallback 回傳 key 本身不崩潰");
+Check(L.GetFor("fr", "app.title") == L.GetFor("zh-TW", "app.title"), "未知語言 fallback 繁中");
+L.SetLanguage("en");
+Check(L.Current == "en" && L.Format("rename.title") == "Rename", "切換英文後取字串");
+Check(L.Format("popup.loginTitle", "Muse") == "Muse – Sign in", "Format 帶參數");
+L.SetLanguage("zh-TW");
+
+// 語言設定存讀與舊檔相容
+var langSettings = AppSettings.CreateDefault();
+langSettings.Language = "ja";
+SettingsStore.Save(tmp, langSettings);
+Check(SettingsStore.Load(tmp, out _)!.Language == "ja", "語言設定存讀往返");
+File.WriteAllText(tmp, "{\"eggs\":[{\"id\":\"muse-1\",\"name\":\"Muse\",\"color\":\"#F2994A\",\"url\":\"https://muse.ai\"}],\"layout\":\"sidebar\",\"sidebarDefaultApplied\":true}");
+Check(SettingsStore.Load(tmp, out _)!.Language == "auto", "舊 settings.json 無 language 欄位 = auto");
+File.WriteAllText(tmp, "{\"eggs\":[{\"id\":\"muse-1\",\"name\":\"Muse\",\"color\":\"#F2994A\",\"url\":\"https://muse.ai\"}],\"layout\":\"sidebar\",\"sidebarDefaultApplied\":true,\"language\":\"fr\"}");
+Check(SettingsStore.Load(tmp, out _)!.Language == "auto", "language 值不合法 = auto");
+File.Delete(tmp);
+
 Console.WriteLine(failures == 0 ? "ALL PASS" : failures + " FAILURES");
 return failures;
