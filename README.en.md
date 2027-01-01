@@ -117,3 +117,31 @@ See `CHANGELOG.md` for the update history.
 MIT License, see `LICENSE`. This program is an unofficial tool and is not affiliated with any AI company;
 service names and trademark images belong to their respective companies, and icons are used only to identify each service.
 Please follow each AI service's terms of use when using it.
+
+## Which services have no usage bar, and why
+
+The usage bar is only built for services that officially show a usage-percentage page. As of the check on 2027-01-01, the following had no sufficient basis, so nothing was written and no URL was invented; their cards simply show no bar:
+
+- **Microsoft Copilot**: official docs only mention Settings > Usage in the app (certain regions and plans), with no web usage-page URL. (GitHub Copilot is a different service and does have a module; add a github.com card yourself.)
+- **DeepSeek**: the chat version is free with unpublished daily limits and no usage-percentage page; the API console is a different matter.
+- **Meta AI**: usage limits and paid plans exist, but no officially confirmed percentage page could be found.
+- **Qwen**: membership billing lives in the app/desktop version; no web usage page could be found.
+- **Doubao**: official terms confirm a subscription entry in the web sidebar showing remaining ratio, but no directly openable URL could be found, so it is not written for now.
+
+"Not written" means no basis was found this time, not a guarantee that none exists later or after sign-in. If a service launches an official usage page, or you have an openable URL and a screenshot, a module can be added to the same spec.
+
+## Behind the scenes: the Husky incident
+
+The usage bar was built by several AIs, each writing its own module, then integrated. Muse wrote the spec first; Gemini, ChatGPT and Grok handed in their homework.
+
+Gemini's was decent, just missing a few `using` lines, and it counted the Google One storage page as a usage page, nearly reporting cloud-drive usage as Gemini usage. ChatGPT's was the best of the three: thorough checks, strict paths, one small flaw — its script returned the result wrapped in one layer too many.
+
+Then the Husky (Grok) took the stage.
+
+His first version missed the point entirely. Sent back to rewrite, the second version had the right shape but invented contents: the usage-page URL `grok.com/dashboard/usage` came from his imagination — no such page exists. Missing `using` lines meant it would not compile. Given several percentages he just took the first. A figure of 150% would have been accepted as-is. He even treated the plan name SuperGrok as the keyword "weekly". Built his way, the bar would never have shown a number, and any number it did show would have been wrong.
+
+That was when the Border Collie (ChatGPT) lost patience. He scolded the Husky, went and checked xAI's official documentation himself, and verified the real facts: paid Grok plans use one overall weekly usage pool, the usage page lives under Settings → Usage at `/settings/usage`, and the per-product breakdown percentages on that page must not be mistaken for the total. Then he rewrote the Husky's module for him, tests included.
+
+The integrating cat double-checked against the official FAQ anyway: the Border Collie's facts matched word for word, and the Husky's URL was indeed invented. So the Grok module was replaced wholesale with the Border Collie's version, fixing just one small flaw of his — the script's return value wrapped in one layer too many, the exact same mistake as in his own module. The Border Collie scolded the Husky for sloppy work while leaving a small tail of his own.
+
+Conclusion: the Husky demolishes, the Border Collie herds, and the cat inspects. The bar works thanks to all three — even if one's main contribution was comic relief.
