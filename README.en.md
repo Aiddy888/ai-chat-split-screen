@@ -118,7 +118,9 @@ MIT License, see `LICENSE`. This program is an unofficial tool and is not affili
 service names and trademark images belong to their respective companies, and icons are used only to identify each service.
 Please follow each AI service's terms of use when using it.
 
-## Which services have no usage bar, and why
+## v0.9 tries usage bars
+
+Still in testing: every AI service and plan shows usage differently, so some bars work and some are still being adjusted. Below is which services have no usage bar, and why.
 
 The usage bar is only built for services that officially show a usage-percentage page. As of the check on 2027-01-01, the following had no sufficient basis, so nothing was written and no URL was invented; their cards simply show no bar:
 
