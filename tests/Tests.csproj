@@ -9,5 +9,13 @@
   <ItemGroup>
     <Compile Include="../src/Core.cs" Link="Core.cs" />
     <Compile Include="../src/Strings.cs" Link="Strings.cs" />
+    <Compile Include="../src/UsageBar.cs" Link="UsageBar.cs" />
+    <Compile Include="../src/UsageBar.Gemini.cs" Link="UsageBar.Gemini.cs" />
+    <Compile Include="../src/UsageBar.Grok.cs" Link="UsageBar.Grok.cs" />
+    <Compile Include="../src/UsageBar.ChatGPT.cs" Link="UsageBar.ChatGPT.cs" />
+    <Compile Include="../src/UsageBar.Claude.cs" Link="UsageBar.Claude.cs" />
+    <Compile Include="../src/UsageBar.Perplexity.cs" Link="UsageBar.Perplexity.cs" />
+    <Compile Include="../src/UsageBar.Kimi.cs" Link="UsageBar.Kimi.cs" />
+    <Compile Include="../src/UsageBar.GitHubCopilot.cs" Link="UsageBar.GitHubCopilot.cs" />
   </ItemGroup>
 </Project>
