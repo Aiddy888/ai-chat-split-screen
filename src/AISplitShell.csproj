@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AISplitShell</AssemblyName>
     <RootNamespace>AISplitShell</RootNamespace>
-    <Version>0.8.0</Version>
-    <FileVersion>0.8.0.0</FileVersion>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
     <Product>AI多視窗對話分屏器</Product>
     <Description>一窗分屏同時看多個 AI 對話帳號的極簡殼</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
