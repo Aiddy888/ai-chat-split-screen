@@ -1,4 +1,4 @@
-# AI Multi-Window Chat Splitter v0.8.0
+# AI Multi-Window Chat Splitter v1.0.0
 
 [繁體中文](README.md) | English | [日本語](README.ja.md)
 
@@ -37,6 +37,7 @@ if it is missing, the program prompts you and can open Microsoft's official down
 - **Remove AI**: right-click a card and choose "Remove this AI". A confirmation dialog asks whether to delete the login data as well; at least one account must remain.
 - **Per-pane toolbar**: color dot + account name, ◀ Back, ▶ Forward, ⟳ Reload, ⌂ Home, ✎ Rename, ✕ Remove, 📷 Avatar. Button colors use each company's brand color.
 - **Avatars**: each service's trademark image is shown by default. After signing in, click "📷 Avatar" or right-click a card and choose "Capture account avatar…" to click or drag-select your avatar on a frozen screenshot. You can also "Set avatar manually"; avatars are stored in the `avatars` folder next to the program.
+- **Usage bars**: blue bar plus "Usage" percentage under left-rail cards, red "Not Get" when unfetched. Gemini, Grok and ChatGPT fetch automatically within about 30 seconds; Muse needs Settings > General open for about 10 seconds. Claude paid plans, Perplexity, Kimi and GitHub Copilot modules are written but untested; reports welcome. Per-service switches are in the "Settings" menu next to Layout (all on by default). Only percentages are read; no conversation content, nothing sent out. See "Usage bars" section below.
 - **Draggable divider**: with two accounts side by side (or the left pane in the three-account auto layout), drag the middle divider to adjust the width (15%–85%); double-click to return to an even split.
 - **Refresh all**: a toolbar button that reloads every pane at once.
 - **Language**: the toolbar "Language" menu switches the interface between Traditional Chinese, English, and Japanese, effective immediately without restarting. It follows the Windows system language by default, and your choice is remembered.
@@ -87,7 +88,7 @@ The source code explicitly has none of these features:
 
 - Does not read cookies, store passwords, or store 2FA codes
 - Does not auto-approve any approval cards (payments, deletions, and sending are always pressed by you)
-- Runs a locator script only while capturing an account avatar (it checks page element styles and attributes and returns only bounding-box coordinates), then crops a screenshot; it does not modify page content or send out any data
+- Scripts have only two uses: locating an account avatar while capturing (checking page element styles and attributes, returning only bounding-box coordinates, then cropping a screenshot); and reading the percentage number on Muse subscription / usage / settings pages for the usage bar (fetched in the background on startup; the script returns only numbers and keyword flags, never page text, and never reads conversations; can be turned off under "Settings" in the top toolbar). Neither modifies page content nor sends out any data
 - Connects to no servers, does not auto-update, does not start with Windows
 - No proxy / VPN, no MCP / API gateway
 - No telemetry, no cloud sync
@@ -118,19 +119,20 @@ MIT License, see `LICENSE`. This program is an unofficial tool and is not affili
 service names and trademark images belong to their respective companies, and icons are used only to identify each service.
 Please follow each AI service's terms of use when using it.
 
-## v0.9 tries usage bars
+## Usage bars: how each service is fetched, and test status
 
-Still in testing: every AI service and plan shows usage differently, so some bars work and some are still being adjusted. Below is which services have no usage bar, and why.
+v1.0 adds usage bars under the left-rail cards (blue bar plus "Usage" percentage; red "Not Get" when nothing was fetched). Switches are in the "Settings" menu next to Layout, one per service, all on by default; turning one off stops fetching that service entirely. Only the percentage number is read, no conversation content, nothing sent out. Values are remembered between launches.
 
-The usage bar is only built for services that officially show a usage-percentage page. As of the check on 2027-01-01, the following had no sufficient basis, so nothing was written and no URL was invented; their cards simply show no bar:
+- **Muse (tested)**: usage is in the Settings > General dialog. The app tries in the background on startup; if the card shows Not Get, open that account, go to Settings > General, and leave "Weekly limit" on screen for about 10 seconds. Each Muse account needs this once.
+- **Gemini (tested)**: automatic within about 30 seconds; weekly limit used, not "current usage".
+- **Grok (tested)**: automatic within about 30 seconds; weekly limit used, product breakdown excluded.
+- **ChatGPT (tested)**: automatic within about 30 seconds; remaining converted to used.
+- **Claude (paid plan untested)**: module written, weekly limit only. Free accounts have no usage page, so Not Get is expected. Paid-account reports welcome.
+- **Perplexity, Kimi, GitHub Copilot (untested)**: modules written from official docs (GitHub Copilot needs a manually added github.com card), never tested with a real account. Reports welcome.
 
-- **Microsoft Copilot**: official docs only mention Settings > Usage in the app (certain regions and plans), with no web usage-page URL. (GitHub Copilot is a different service and does have a module; add a github.com card yourself.)
-- **DeepSeek**: the chat version is free with unpublished daily limits and no usage-percentage page; the API console is a different matter.
-- **Meta AI**: usage limits and paid plans exist, but no officially confirmed percentage page could be found.
-- **Qwen**: membership billing lives in the app/desktop version; no web usage page could be found.
-- **Doubao**: official terms confirm a subscription entry in the web sidebar showing remaining ratio, but no directly openable URL could be found, so it is not written for now.
+No official usage-percentage page could be verified for Microsoft Copilot, DeepSeek, Meta AI, Qwen, or Doubao (checked 2027-01-01), so no module was written and no URL invented; their cards show no bar. "Not written" means no basis found this time, not a guarantee none exists later or after sign-in.
 
-"Not written" means no basis was found this time, not a guarantee that none exists later or after sign-in. If a service launches an official usage page, or you have an openable URL and a screenshot, a module can be added to the same spec.
+Untested parts will keep being followed up and tested. Reports are welcome on GitHub Issues: service, plan, card value versus the official page, plus usage-debug.log next to the program (service name, page path and percentages only, no conversation content).
 
 ## Behind the scenes: the Husky incident
 
