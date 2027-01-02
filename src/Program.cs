@@ -1,8 +1,11 @@
-// AI多視窗對話分屏器 v0.8.0
+// AI多視窗對話分屏器 v1.0.0
 // 極簡原則：只做「每隻蛋一個隔離 WebView2 profile + 一窗分屏」。
 // 明確不做：代理/VPN、MCP/API、自動核准、讀 cookie、存密碼。
-// 唯一腳本用途：使用者擷取帳號頭像時，找出畫面上可能是頭像的方框（見 AvatarPicker.cs），
-// 頭像由截圖裁切；不送出任何資料。
+// 腳本用途只有兩個：(1) 使用者擷取帳號頭像時，找出畫面上可能是頭像的方框
+// （見 AvatarPicker.cs），頭像由截圖裁切；(2) Muse 用量長條（見 UsageBar.cs，
+// 上方控制列「設定」選單總開關，預設開）：開啟程式時在背景開 Muse 用量頁，
+// 只抓百分比數字（腳本只回傳數字與關鍵字旗標，不回傳頁面文字、不讀對話）。
+// 兩者都不送出任何資料。
 //           遙測、自動更新、開機自啟、雲端同步。
 using System;
 using System.Collections.Generic;
@@ -10,6 +13,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -19,7 +23,7 @@ namespace AISplitShell;
 
 internal static class Program
 {
-    internal const string AppVersion = "0.8.0";
+    internal const string AppVersion = "1.0.0";
 
     [STAThread]
     private static void Main()
@@ -200,6 +204,34 @@ internal sealed class MainForm : Form
         };
         _toolbar.Items.Add(new ToolStripControlHost(_layoutBox));
 
+        // 版型旁邊的設定選單：各家用量長條獨立開關，一家一個。
+        var settingsMenu = new ToolStripDropDownButton(L.Get("toolbar.settings"));
+        foreach (var provider in UsageProviders.All)
+        {
+            var item = new ToolStripMenuItem(
+                $"{provider.Name} {L.Get("menu.usageWatch")}")
+            {
+                Checked = _settings.IsUsageEnabled(provider.Name),
+            };
+            string providerName = provider.Name;
+            item.Click += (_, _) =>
+            {
+                bool on = !_settings.IsUsageEnabled(providerName);
+                _settings.SetUsageEnabled(providerName, on);
+                item.Checked = on;
+                SaveSettings();
+                RebuildRail();
+                if (on)
+                    foreach (var p in _panes) p.CheckUsageNow();
+            };
+            settingsMenu.DropDownItems.Add(item);
+        }
+        settingsMenu.DropDownItems.Add(new ToolStripSeparator());
+        var cleanCache = new ToolStripMenuItem(L.Get("menu.cleanCache"));
+        cleanCache.Click += (_, _) => CleanCache();
+        settingsMenu.DropDownItems.Add(cleanCache);
+        _toolbar.Items.Add(settingsMenu);
+
         var refreshAll = new ToolStripButton(L.Get("toolbar.refreshAll"));
         refreshAll.Click += (_, _) => { foreach (var p in _panes) p.Reload(); };
         _toolbar.Items.Add(refreshAll);
@@ -298,6 +330,53 @@ internal sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    // 清理各帳號 WebView2 快取（只清 Cache 類資料夾，不碰登入與網站資料）。
+    private void CleanCache(string? accountId = null)
+    {
+        if (MessageBox.Show(this, L.Get("cache.confirm"), L.Get("menu.cleanCache"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        string[] cacheDirs =
+        {
+            "Cache", "Code Cache", "GPUCache",
+            Path.Combine("Service Worker", "CacheStorage"),
+            Path.Combine("Service Worker", "ScriptCache"),
+        };
+        long freed = 0;
+        string dataRoot = Path.Combine(_baseDir, "data");
+        if (Directory.Exists(dataRoot))
+            foreach (string account in Directory.GetDirectories(dataRoot)
+                         .Where(d => accountId == null ||
+                                     Path.GetFileName(d) == accountId))
+            {
+                string profile = Path.Combine(account, "EBWebView", "Default");
+                foreach (string rel in cacheDirs)
+                    freed += DeleteDirContents(Path.Combine(profile, rel));
+                freed += DeleteDirContents(Path.Combine(account, "EBWebView", "GrShaderCache"));
+                freed += DeleteDirContents(Path.Combine(account, "EBWebView", "ShaderCache"));
+            }
+        MessageBox.Show(this,
+            string.Format(L.Get("cache.done"), freed / 1024.0 / 1024.0),
+            L.Get("menu.cleanCache"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private static long DeleteDirContents(string dir)
+    {
+        if (!Directory.Exists(dir)) return 0;
+        long freed = 0;
+        foreach (string file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                long len = new FileInfo(file).Length;
+                File.Delete(file);
+                freed += len;
+            }
+            catch { /* 使用中的檔案跳過 */ }
+        }
+        return freed;
+    }
+
     private void SaveSettings()
     {
         try { SettingsStore.Save(_settingsPath, _settings); }
@@ -349,7 +428,7 @@ internal sealed class MainForm : Form
 
     private void AddPane(EggConfig egg, bool save)
     {
-        var pane = new EggPane(egg, _baseDir, _runtimeMissing);
+        var pane = new EggPane(egg, _baseDir, _runtimeMissing, name => _settings.IsUsageEnabled(name));
         pane.RenameRequested += (_, _) =>
         {
             string? name = InputDialog.Show(this, L.Get("rename.title"), L.Get("rename.prompt"), egg.Name);
@@ -361,6 +440,7 @@ internal sealed class MainForm : Form
         };
         pane.RemoveRequested += (_, _) => RemovePane(pane);
         pane.AvatarCaptured += (_, _) => RebuildRail();
+        pane.UsageUpdated += (_, _) => { SaveSettings(); RebuildRail(); };
         _panes.Add(pane);
         _container.Controls.Add(pane);
         ArrangePanes();
@@ -468,7 +548,9 @@ internal sealed class MainForm : Form
         {
             bool selected = pane == SelectedPane();
             var card = new RailCard(pane.Egg.Name, LoadAvatar(pane.Egg),
-                BrandMark(pane.Egg.Url).Color ?? EggPane.ParseColor(pane.Egg.Color), selected)
+                BrandMark(pane.Egg.Url).Color ?? EggPane.ParseColor(pane.Egg.Color), selected,
+                usagePercent: pane.Egg.UsagePercent,
+                usageWatch: UsageProviders.ForUrl(pane.Egg.Url) is { } prov && _settings.IsUsageEnabled(prov.Name))
             {
                 Top = y,
                 Height = 104,
@@ -517,6 +599,18 @@ internal sealed class MainForm : Form
                 SaveSettings();
                 RebuildRail();
             });
+            if (UsageProviders.ForUrl(pane.Egg.Url) != null && pane.Egg.UsagePercent != null)
+            {
+                menu.Items.Add(L.Get("menu.usageClear"), null, (_, _) =>
+                {
+                    pane.Egg.UsagePercent = null;
+                    pane.Egg.UsageUpdatedAt = null;
+                    SaveSettings();
+                    RebuildRail();
+                });
+            }
+            menu.Items.Add(L.Get("menu.cleanCacheOne"), null,
+                (_, _) => CleanCache(pane.Egg.Id));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(L.Get("menu.remove"), null, (_, _) => RemovePane(pane));
             card.ContextMenuStrip = menu;
@@ -559,7 +653,7 @@ internal sealed class MainForm : Form
             }
         }
         catch { /* 頭像壞掉就用預設圖，不崩潰 */ }
-        // 公開版預設頭像：各大模型的標準識別色＋標誌字母（星語 2026-12-30 定案，
+        // 公開版預設頭像：各大模型的標準識別色＋標誌字母（2026-12-30 定案，
         // 不抓帳號頭像也一眼認得出；手動抓取/設定仍可覆蓋）。
         var (brandMark, brandColor) = BrandMark(egg.Url);
         var bmp = new Bitmap(96, 96);
@@ -809,15 +903,20 @@ internal sealed class RailCard : Panel
     private readonly Color _accent;
     private readonly bool _selected;
     private readonly bool _isAdd;
+    private readonly double? _usagePercent;
+    private readonly bool _usageWatch;
     private bool _hover;
 
-    public RailCard(string name, Image? avatar, Color accent, bool selected, bool isAdd = false)
+    public RailCard(string name, Image? avatar, Color accent, bool selected, bool isAdd = false,
+        double? usagePercent = null, bool usageWatch = false)
     {
         _name = name;
         _avatar = avatar;
         _accent = accent;
         _selected = selected;
         _isAdd = isAdd;
+        _usagePercent = usagePercent;
+        _usageWatch = usageWatch;
         DoubleBuffered = true;
         // 拉寬左欄時整張卡重畫，不然舊邊框會留殘影（v0.7.8 實測 bug）。
         SetStyle(ControlStyles.ResizeRedraw, true);
@@ -886,13 +985,52 @@ internal sealed class RailCard : Panel
         using (var pen = new Pen(_accent, _selected ? 4f : 2.5f))
             g.DrawEllipse(pen, avatarRect);
         int textX = avatarRect.Right + 14;
+        bool showUsage = _usagePercent != null || _usageWatch;
+        // 有用量長條時文字整塊上移，騰出「已使用量百分比」標籤列＋長條的空間。
+        int nameY = showUsage ? Height / 2 - 40 : Height / 2 - 30;
+        int statusY = showUsage ? Height / 2 - 16 : Height / 2 + 4;
         using (var font = new Font("Microsoft JhengHei UI", 14f, FontStyle.Bold))
         using (var brush = new SolidBrush(Color.White))
-            g.DrawString(_name, font, brush, textX, Height / 2 - 30);
+            g.DrawString(_name, font, brush, textX, nameY);
         string status = _selected ? L.Get("card.active") : L.Get("card.switch");
         using (var font = new Font("Microsoft JhengHei UI", 9.5f))
         using (var brush = new SolidBrush(_selected ? _accent : Color.FromArgb(165, 158, 178)))
-            g.DrawString(status, font, brush, textX + 2, Height / 2 + 4);
+            g.DrawString(status, font, brush, textX + 2, statusY);
+        // 用量長條：標籤「已使用量百分比」在長條前面（上一列，百分比靠右），
+        // 長條畫在標籤正下方。有數字就畫實心比例；開了開關還沒抓到，
+        // 畫空軌道＋「—%」表示等待中。
+        if (showUsage)
+        {
+            int barX = textX + 2;
+            int barY = Height / 2 + 28;
+            int barW = Math.Max(40, Width - barX - 16);
+            int barH = 8;
+            using (var labelFont = new Font("Microsoft JhengHei UI", 9f))
+            using (var labelBrush = new SolidBrush(Color.FromArgb(190, 205, 230)))
+                g.DrawString(L.Get("card.usageLabel"), labelFont, labelBrush,
+                    barX, Height / 2 + 8);
+            string label = _usagePercent is double p
+                ? UsageParser.FormatPercent(p) : "Not Get";
+            using (var pctFont = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold))
+            using (var pctBrush = new SolidBrush(_usagePercent != null
+                ? Color.FromArgb(190, 205, 230) : Color.FromArgb(255, 90, 90)))
+            {
+                var pctSize = g.MeasureString(label, pctFont);
+                g.DrawString(label, pctFont, pctBrush,
+                    barX + barW - pctSize.Width, Height / 2 + 7);
+            }
+            using var trackPath = Rounded(new Rectangle(barX, barY, barW, barH), 4);
+            using (var trackBrush = new SolidBrush(Color.FromArgb(95, 86, 110)))
+                g.FillPath(trackBrush, trackPath);
+            double pct = Math.Clamp(_usagePercent ?? 0, 0, 100);
+            if (pct > 0)
+            {
+                int fillW = Math.Max(barH, (int)Math.Round(barW * pct / 100.0));
+                using var fillPath = Rounded(new Rectangle(barX, barY, fillW, barH), 4);
+                using var fillBrush = new SolidBrush(Color.FromArgb(59, 130, 246));
+                g.FillPath(fillBrush, fillPath);
+            }
+        }
     }
 }
 
@@ -900,6 +1038,11 @@ internal static class ColorUtil
 {
     public static Color Blend(Color a, Color b, float t) => Color.FromArgb(
         (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+    // 長條填色：品牌色太接近白色（如 Grok）時壓成可辨識的灰藍，
+    // 免得白條畫在深色卡片上看不出比例。
+    public static Color BarFill(Color accent) =>
+        (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) > 200
+            ? Color.FromArgb(148, 163, 184) : accent;
     public static Color TextOn(Color bg) =>
         (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) > 150 ? Color.FromArgb(30, 30, 30) : Color.White;
 }
@@ -967,7 +1110,11 @@ internal sealed class EggPane : Panel
     public event EventHandler? RenameRequested;
     public event EventHandler? RemoveRequested;
     public event EventHandler? AvatarCaptured;
+    public event EventHandler? UsageUpdated;
     private bool _capturing;
+    private bool _autoFetchingUsage;
+    private readonly System.Windows.Forms.Timer _usageTimer = new() { Interval = 5000 };
+    private readonly UsageWatcher _usageWatcher;
 
     private readonly string _baseDir;
     private readonly bool _runtimeMissing;
@@ -986,9 +1133,16 @@ internal sealed class EggPane : Panel
     private CoreWebView2Environment? _environment;
     private bool _ready;
 
-    public EggPane(EggConfig egg, string baseDir, bool runtimeMissing)
+    public EggPane(EggConfig egg, string baseDir, bool runtimeMissing,
+        Func<string, bool> usageEnabledFor)
     {
         Egg = egg;
+        _usageWatcher = new UsageWatcher(egg,
+            canCheckVisible: () => IsOnUsagePage && !_capturing,
+            executeVisible: script => _web.CoreWebView2.ExecuteScriptAsync(script),
+            onUpdated: () => UsageUpdated?.Invoke(this, EventArgs.Empty),
+            globalEnabled: () => _usageWatcher?.Provider is { } p &&
+                                 usageEnabledFor(p.Name));
         _back = HeaderButton("◀");
         _forward = HeaderButton("▶");
         _reload = HeaderButton("⟳");
@@ -1035,6 +1189,8 @@ internal sealed class EggPane : Panel
         Controls.Add(_web);
         Controls.Add(header);
         Controls.Add(stripe);
+        _usageTimer.Tick += async (_, _) => await _usageWatcher.CheckVisibleAsync();
+        _usageTimer.Start();
         RefreshHeader();
         UpdateNavButtons();
     }
@@ -1100,6 +1256,8 @@ internal sealed class EggPane : Panel
             ConfigureCore(_web.CoreWebView2, isPopup: false);
             _ready = true;
             _web.CoreWebView2.Navigate(Egg.Url);
+            // 開啟程式時自動抓這個 Muse 帳號的用量（總開關在控制列「設定」）。
+            _ = AutoFetchUsageAsync();
         }
         catch (Exception ex)
         {
@@ -1125,7 +1283,7 @@ internal sealed class EggPane : Panel
         label.BringToFront();
     }
 
-    private void ConfigureCore(CoreWebView2 core, bool isPopup)
+    private void ConfigureCore(CoreWebView2 core, bool isPopup, bool isHiddenFetch = false)
     {
         core.Settings.IsWebMessageEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
@@ -1145,6 +1303,7 @@ internal sealed class EggPane : Panel
         core.NewWindowRequested += async (_, e) =>
         {
             e.Handled = true;
+            if (isHiddenFetch) return; // 背景抓用量不開任何彈窗
             if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
 
             if (!LinkClassifier.IsLoginFlow(uri))
@@ -1199,7 +1358,11 @@ internal sealed class EggPane : Panel
                 CoreWebView2PermissionKind.Notifications => L.Get("permission.notifications"),
                 _ => e.PermissionKind.ToString(),
             };
-            if (e.PermissionKind is CoreWebView2PermissionKind.Microphone
+            if (isHiddenFetch)
+            {
+                e.State = CoreWebView2PermissionState.Deny;
+            }
+            else if (e.PermissionKind is CoreWebView2PermissionKind.Microphone
                 or CoreWebView2PermissionKind.Camera
                 or CoreWebView2PermissionKind.Notifications)
             {
@@ -1220,7 +1383,11 @@ internal sealed class EggPane : Panel
         if (!isPopup)
         {
             core.HistoryChanged += (_, _) => UpdateNavButtons();
-            core.NavigationCompleted += (_, _) => UpdateNavButtons();
+            core.NavigationCompleted += (_, _) =>
+            {
+                UpdateNavButtons();
+                _ = _usageWatcher.CheckVisibleAsync();
+            };
             core.ProcessFailed += (_, _) =>
             {
                 var result = MessageBox.Show(
@@ -1257,6 +1424,165 @@ internal sealed class EggPane : Panel
         try { if (_ready) _web.CoreWebView2.Navigate(Egg.Url); } catch { }
     }
 
+    /// <summary>目前是不是停在 Muse 訂閱／用量／設定頁。</summary>
+    public bool IsOnUsagePage
+    {
+        get
+        {
+            try
+            {
+                return _ready && _web.CoreWebView2 != null &&
+                    _usageWatcher.Provider != null &&
+                    Uri.TryCreate(_web.CoreWebView2.Source, UriKind.Absolute, out var uri) &&
+                    (_usageWatcher.Provider.IsUsagePage(uri) ||
+                     (_usageWatcher.Provider.VisibleCheckAnyPage &&
+                      UsageProviders.ForUrl(uri.ToString()) != null));
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>立刻抓一次用量：可見頁面是用量頁就直接抓，
+    /// 同時背景開用量頁抓，確保不用手動導航也更新得到。</summary>
+    public void CheckUsageNow()
+    {
+        if (!_usageWatcher.Enabled) return;
+        _ = _usageWatcher.CheckVisibleAsync(force: true);
+        _ = AutoFetchUsageAsync();
+    }
+
+    private bool IsUsageSource(WebView2 web)
+    {
+        try
+        {
+            return web.CoreWebView2 != null &&
+                _usageWatcher.Provider != null &&
+                Uri.TryCreate(web.CoreWebView2.Source, UriKind.Absolute, out var uri) &&
+                (_usageWatcher.Provider.IsUsagePage(uri) ||
+                 // Muse 的用量是彈出視窗、網址停在首頁；腳本自己只讀那個視窗
+                 (_usageWatcher.Provider.VisibleCheckAnyPage &&
+                  UsageProviders.ForUrl(uri.ToString()) == _usageWatcher.Provider));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 背景自動抓取：用同一個帳號的登入資料夾開一個隱藏的 Muse 用量頁，
+    /// 抓到百分比就關掉，不打擾可見格子。總開關關閉或不是 Muse 帳號時直接跳過；
+    /// 沒登入會被導向登入頁，抓不到就安靜放棄。
+    /// </summary>
+    private static string SafePath(string? source) =>
+        Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            ? uri.Host + uri.AbsolutePath
+            : "(unknown)";
+
+    private async Task AutoFetchUsageAsync()
+    {
+        if (!_usageWatcher.Enabled || !_ready || _autoFetchingUsage ||
+            _environment == null)
+            return;
+        _autoFetchingUsage = true;
+        WebView2? hidden = null;
+        Form? host = null;
+        try
+        {
+            // 背景抓取的瀏覽器要放在一個真的顯示中、但移到畫面外的視窗裡：
+            // 沒掛畫面、負座標、被其他控制項蓋住，WebView2 都會把頁面
+            // 當隱藏頁（visibilityState=hidden），SPA 不渲染、抓不到文字。
+            // 獨立視窗移到畫面外，頁面認為自己可見，照常載入。
+            host = new Form
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(-3000, -3000),
+                Size = new Size(1400, 900),
+                ShowInTaskbar = false,
+                FormBorderStyle = FormBorderStyle.None,
+            };
+            hidden = new WebView2 { Dock = DockStyle.Fill };
+            host.Controls.Add(hidden);
+            host.Show();
+            await hidden.EnsureCoreWebView2Async(_environment);
+            ConfigureCore(hidden.CoreWebView2, isPopup: true, isHiddenFetch: true);
+            UsageDebugLog.Write(
+                $"{_usageWatcher.Provider!.Name} auto-fetch start");
+            var urls = _usageWatcher.Provider!.UsagePageUrls
+                ?? new[] { _usageWatcher.Provider!.UsagePageUrl };
+            foreach (string url in urls)
+            {
+            var navDone = new TaskCompletionSource<bool>();
+            void OnNav(object? s, CoreWebView2NavigationCompletedEventArgs e) =>
+                navDone.TrySetResult(e.IsSuccess);
+            hidden.CoreWebView2.NavigationCompleted += OnNav;
+            hidden.CoreWebView2.Navigate(url);
+            await Task.WhenAny(navDone.Task, Task.Delay(20000));
+            hidden.CoreWebView2.NavigationCompleted -= OnNav;
+            UsageDebugLog.Write(
+                $"{_usageWatcher.Provider!.Name} landed " +
+                $"{SafePath(hidden.CoreWebView2.Source)}");
+            if (_usageWatcher.Provider!.OpenScript is { } openScript)
+            {
+                try
+                {
+                    string opened = await hidden.CoreWebView2
+                        .ExecuteScriptAsync(openScript);
+                    UsageDebugLog.Write(
+                        $"{_usageWatcher.Provider!.Name} open-settings {opened}");
+                    await Task.Delay(1500);
+                }
+                catch { /* 點不開就照常嘗試抓取 */ }
+            }
+            // 用量頁是 SPA，數字常是非同步載入（實測 Grok 頁面先到、
+            // 百分比晚到）；等它畫完再抓，抓不到隔幾秒重試。
+            // 多個候選網址時每個試四次，單一網址試八次。
+            int attempts = urls.Length > 1 ? 4 : 8;
+            for (int i = 0; i < attempts; i++)
+            {
+                await Task.Delay(3000);
+                var web = hidden;
+                bool canCheck = IsUsageSource(web);
+                // 探針：只回報頁面可見狀態、文字長度、百分比個數，不回文字內容，
+                // 用來分辨「頁面沒渲染」還是「渲染了但挑不到」。
+                string probe = "";
+                try
+                {
+                    probe = await web.CoreWebView2.ExecuteScriptAsync(
+                        "(() => { const t = (document.body && document.body.innerText) || '';" +
+                        " return document.visibilityState + ' len=' + t.length +" +
+                        " ' pct=' + (t.match(/\\d+(?:\\.\\d+)?\\s*%/g) || []).length +" +
+                        // 只記有幾個彈窗、畫面有沒有「每週上限」，不記文字
+                        " ' dlg=' + document.querySelectorAll('[role=dialog],[aria-modal=true]').length +" +
+                        " ' wk=' + /每週上限|每周上限|weekly limit/i.test(t); })()");
+                }
+                catch { probe = "(probe failed)"; }
+                UsageDebugLog.Write(
+                    $"{_usageWatcher.Provider!.Name} attempt={i + 1} " +
+                    $"canCheck={canCheck} at={SafePath(web.CoreWebView2.Source)} {probe}");
+                if (!canCheck) continue;
+                bool found = await _usageWatcher.CheckWithAsync(
+                    canCheck: () => IsUsageSource(web),
+                    execute: script => web.CoreWebView2.ExecuteScriptAsync(script));
+                if (found) return;
+            }
+            }
+        }
+        catch (Exception ex)
+        {
+            UsageDebugLog.Write(
+                $"{_usageWatcher.Provider?.Name} auto-fetch error={ex.GetType().Name}");
+        }
+        finally
+        {
+            try
+            {
+                hidden?.Dispose();
+                host?.Close();
+                host?.Dispose();
+            }
+            catch { }
+            _autoFetchingUsage = false;
+        }
+    }
+
     /// <summary>擷取帳號頭像：定格畫面讓使用者選，成功後通知左欄更新。</summary>
     public async Task CaptureAvatarAsync()
     {
@@ -1280,6 +1606,7 @@ internal sealed class EggPane : Panel
     {
         if (disposing)
         {
+            try { _usageTimer.Stop(); _usageTimer.Dispose(); } catch { }
             try { _web.Dispose(); } catch { }
         }
         base.Dispose(disposing);
