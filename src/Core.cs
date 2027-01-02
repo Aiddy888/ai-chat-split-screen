@@ -14,6 +14,10 @@ public sealed class EggConfig
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("color")] public string Color { get; set; } = "#F2994A";
     [JsonPropertyName("url")] public string Url { get; set; } = "https://muse.ai";
+    /// <summary>上次抓到的用量百分比（0–100）；null = 還沒抓到。</summary>
+    [JsonPropertyName("usagePercent")] public double? UsagePercent { get; set; }
+    /// <summary>上次抓到用量的時間（ISO 8601 字串，僅供紀錄）。</summary>
+    [JsonPropertyName("usageUpdatedAt")] public string? UsageUpdatedAt { get; set; }
 }
 
 public sealed class AppSettings
@@ -31,6 +35,19 @@ public sealed class AppSettings
     [JsonPropertyName("selectedEggId")] public string SelectedEggId { get; set; } = "";
     /// <summary>介面語言："auto"（跟隨系統）/ "zh-TW" / "en" / "ja"。舊設定檔沒有這欄位時預設 auto。</summary>
     [JsonPropertyName("language")] public string Language { get; set; } = "auto";
+    /// <summary>Muse 用量長條總開關（上方控制列「設定」選單）：預設開，
+    /// 開啟程式時自動抓每個 Muse 帳號的用量；關閉後完全不抓。</summary>
+    [JsonPropertyName("usageBarEnabled")] public bool UsageBarEnabled { get; set; } = true;
+    /// <summary>各家用量長條獨立開關（控制列「設定」選單，一家一個）。
+    /// 沒記錄過的服務跟隨舊總開關的值，舊設定檔升級後行為不變。</summary>
+    [JsonPropertyName("usageSwitches")]
+    public Dictionary<string, bool> UsageSwitches { get; set; } = new();
+
+    public bool IsUsageEnabled(string providerName) =>
+        UsageSwitches.TryGetValue(providerName, out var on) ? on : UsageBarEnabled;
+
+    public void SetUsageEnabled(string providerName, bool on) =>
+        UsageSwitches[providerName] = on;
 
     public static AppSettings CreateDefault() => new()
     {
@@ -76,6 +93,11 @@ public static class SettingsStore
                     !(egg.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                       egg.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
                     egg.Url = "https://muse.ai";
+                if (egg.UsagePercent is double up &&
+                    (double.IsNaN(up) || double.IsInfinity(up)))
+                    egg.UsagePercent = null;
+                else if (egg.UsagePercent is double up2)
+                    egg.UsagePercent = Math.Clamp(up2, 0, 100);
             }
             if (settings.Layout is not ("auto" or "columns" or "rows" or "grid" or "sidebar"))
                 settings.Layout = "sidebar";
@@ -269,3 +291,4 @@ public static class LinkClassifier
                host.StartsWith("auth.") || host.StartsWith("accounts.");
     }
 }
+
